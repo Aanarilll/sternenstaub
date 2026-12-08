@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sternenstaub Quellen</title>
+<meta name="claude:search" content="Quellenseite der Sternschnuppen-Erdkugel: woher die Meteor-Bahnen, Erdbilder, Kometenbahnen und Programmteile stammen, mit Lizenzen. Schlichte dunkle Textseite.">
+<style>
+@font-face{font-family:"Fraunces";src:url(fonts/Fraunces.woff2) format("woff2");font-weight:100 900;font-display:swap}
+@font-face{font-family:"Instrument Sans";src:url(fonts/InstrumentSans.woff2) format("woff2");font-weight:400 700;font-display:swap}
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:#04060c;color:#eef1f8;font:16.5px/1.6 "Instrument Sans",system-ui,sans-serif;padding:40px max(5vw,16px) 60px}
+main{max-width:680px}
+h1{font:400 44px/1.05 "Fraunces",serif;letter-spacing:-.02em;margin:0 0 24px}
+h2{font:400 22px/1.2 "Fraunces",serif;margin:30px 0 6px}
+p{margin:0 0 10px;color:#c9d0de}
+a{color:#ffc27a}
+.zurueck{display:inline-block;margin-bottom:26px;color:#a9b2c6}
+</style>
+</head>
+<body>
+<main>
+<a class="zurueck" href="./">← Zurück zur Erde</a>
+<h1>Quellen</h1>
+<h2>Sternschnuppen</h2>
+<p>Alle Bahnen stammen vom <a href="https://globalmeteornetwork.org/" target="_blank" rel="noopener">Global Meteor Network</a> (GMN), einem weltweiten Netz von Kameras, die meist Freiwillige betreiben. Lizenz: CC BY 4.0. Die Seite zeigt die letzten 24 Stunden, die das Netz schon berechnet hat; es rechnet etwa einen Tag nach. Die Daten holt der Server und hält sie 30 Minuten vor (je Cloudflare-Rechenzentrum), nie von deinem Gerät aus.</p>
+<p>Wo keine Kameras stehen (Ozeane, große Teile Asiens und Afrikas), erscheinen keine Schnuppen. Höhe und Länge der Spuren sind stark überhöht, damit man sie auf der ganzen Erde sieht; Ort, Richtung, Zeit, Tempo und Helligkeit sind gemessen.</p>
+<h2>Bahnen im Sonnensystem</h2>
+<p>Die Bahn jedes Staubkorns hat das GMN aus mehreren Kamerablicken berechnet. Offene Bahnen (Exzentrizität ≥ 1) sind meist Messunsicherheit. Massen sind Schätzungen aus der Helligkeit.</p>
+<p>Mutterkörper der Meteorströme und ihre Bahnen: <a href="https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html" target="_blank" rel="noopener">JPL Small-Body Database</a> (NASA). Gezeigt werden nur gut belegte Zuordnungen. Namen der Ströme: IAU Meteor Data Center. Planetenbahnen aus mittleren Bahnelementen (E. M. Standish, JPL).</p>
+<h2>Erde</h2>
+<p>Tag-, Nacht- und Wolkenbilder: <a href="https://www.solarsystemscope.com/textures/" target="_blank" rel="noopener">Solar System Scope</a>, Lizenz CC BY 4.0, auf Grundlage von NASA-Aufnahmen.</p>
+<h2>Programm</h2>
+<p>Darstellung mit <a href="https://threejs.org/" target="_blank" rel="noopener">three.js</a> (MIT-Lizenz). Schriften Fraunces und Instrument Sans (SIL Open Font License), lokal eingebunden. Keine Cookies, keine Zählpixel.</p>
+</main>
+</body>
+</html>

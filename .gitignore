@@ -1,0 +1,5 @@
+# STATUS.md enthält Arbeitsnotizen mit Namen — gehört NIE ins öffentliche Repo
+STATUS.md
+aus/
+*.neu
+__pycache__/

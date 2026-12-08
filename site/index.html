@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sternenstaub</title>
+<meta name="claude:search" content="Eine nächtliche Erdkugel, auf der die Sternschnuppen eines ganzen Tages als glühende Striche im Zeitraffer aufleuchten, gemessen von den Kameras des Global Meteor Network. Ein Tipp auf eine Schnuppe fliegt ihre Bahn durchs Sonnensystem zurück, bei Meteorströmen bis zum Mutterkometen. Meteor-Karte, Sternschnuppen-Live-Globus, Planetarium.">
+<meta name="description" content="Die Sternschnuppen eines Tages auf der Erdkugel, so frisch, wie das Global Meteor Network sie berechnet hat — und woher ihr Staub kam.">
+<meta name="theme-color" content="#04060c">
+<style>
+/* VOICE occasion, hushed: ein Nachthimmel, der still glüht
+   IDEA ein Planetarium-Pult: die Erde in der Kuppel, unten die Zeitleiste wie ein Zählwerk
+   PICTURE die nächtliche Erdkugel, darauf jede echte Sternschnuppe als glühender Strich; Tipp = Bahn zurück zum Kometen
+   COLOUR Grund Tiefnacht #04060c, Schrift #eef1f8, Glut #ffc27a (langsam), Eisblau #9fe4ff (schnell), Komet #8ff0d8
+   TYPE Fraunces (Titel, große Zahl) + Instrument Sans (alles andere)
+   LAYOUT Laptop: Kugel randlos, rechts versetzt; links Titel, Zähler, Ströme; unten Zeitleiste über volle Breite.
+          Handy: Titel + Zähler oben, Kugel in der Mitte, unten Ströme-Leiste + Zeitleiste */
+@font-face{font-family:"Fraunces";src:url(fonts/Fraunces.woff2) format("woff2");font-weight:100 900;font-display:swap}
+@font-face{font-family:"Instrument Sans";src:url(fonts/InstrumentSans.woff2) format("woff2");font-weight:400 700;font-display:swap}
+:root{color-scheme:dark;--bg:#04060c;--ink:#eef1f8;--leise:#a9b2c6;--still:#6f7890;--glut:#ffc27a;--eis:#9fe4ff;--komet:#8ff0d8;--linie:rgba(190,205,240,.16);--flaeche:rgba(10,14,26,.72)}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 "Instrument Sans",system-ui,sans-serif;overflow:hidden;-webkit-font-smoothing:antialiased}
+canvas#welt{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+canvas#welt.zieht{cursor:grabbing}
+button{font:inherit;color:inherit}
+.kopf{position:fixed;left:max(4vw,16px,env(safe-area-inset-left));top:max(28px,env(safe-area-inset-top));width:min(360px,40vw);pointer-events:none;z-index:2}
+.kopf>*{pointer-events:auto}
+h1{font:400 clamp(40px,4.6vw,60px)/1.02 "Fraunces",serif;letter-spacing:-.02em;margin:0 0 10px}
+.unter{color:var(--leise);margin:0 0 26px;font-size:15.5px;max-width:34ch}
+.zaehler{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+.zahl{font:300 clamp(46px,5.4vw,76px)/1 "Fraunces",serif;letter-spacing:-.02em;font-variant-numeric:tabular-nums;color:#fff}
+.von{color:var(--leise);font-size:15px}
+.uhr{margin:8px 0 0;font-size:17px;color:var(--ink);font-variant-numeric:tabular-nums}
+.uhr span{color:var(--still)}
+.stroeme{list-style:none;margin:26px 0 0;padding:0;display:grid;gap:2px}
+.stroeme button{all:unset;box-sizing:border-box;display:grid;grid-template-columns:1fr auto;gap:12px;width:100%;padding:9px 10px;margin:0 -10px;border-radius:8px;cursor:pointer;font-size:15px;color:var(--leise)}
+.stroeme button:hover,.stroeme button:focus-visible{background:rgba(255,255,255,.06);color:var(--ink)}
+.stroeme button[aria-pressed=true]{background:rgba(255,194,122,.12);color:#fff}
+.stroeme .n{font-variant-numeric:tabular-nums;color:var(--still)}
+.stroeme .mk{color:var(--komet);font-size:13px;margin-left:6px}
+.farbe{margin-top:22px;font-size:13.5px;color:var(--still)}
+.farbe i{display:block;height:5px;border-radius:3px;margin:7px 0 5px;background:linear-gradient(90deg,#ff8a3a,#ffd9a0 38%,#fff4e6 52%,#a8f0ff 76%,#8fb8ff)}
+.farbe div{display:flex;justify-content:space-between}
+.tipp{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(132px + env(safe-area-inset-bottom));background:var(--flaeche);border:1px solid var(--linie);padding:9px 16px;border-radius:999px;font-size:14.5px;color:var(--ink);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);transition:opacity .6s;z-index:2;white-space:nowrap;pointer-events:none}
+.tipp.weg{opacity:0}
+.leiste{position:fixed;left:0;right:0;bottom:0;padding:12px max(4vw,16px,env(safe-area-inset-right)) max(18px,env(safe-area-inset-bottom)) max(4vw,16px,env(safe-area-inset-left));background:linear-gradient(to top,rgba(4,6,12,.94) 55%,rgba(4,6,12,0));z-index:2;display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:end}
+.spiel{width:48px;height:48px;border-radius:50%;border:1px solid var(--linie);background:rgba(255,255,255,.05);display:grid;place-items:center;cursor:pointer}
+.spiel:hover{background:rgba(255,255,255,.1)}
+.spiel svg{width:18px;height:18px;fill:var(--ink)}
+.zeit{position:relative;height:64px;cursor:pointer;touch-action:none}
+.balken{position:absolute;left:0;right:0;top:0;height:42px;display:flex;align-items:flex-end;gap:1px}
+.balken b{flex:1;background:rgba(190,205,240,.22);border-radius:1px 1px 0 0;min-height:1px}
+.balken b.vorbei{background:linear-gradient(to top,#ff9d4d,#ffd9a0)}
+.kopfmarke{position:absolute;top:-4px;height:50px;width:2px;background:#fff;border-radius:1px;box-shadow:0 0 10px rgba(255,220,170,.9);transform:translateX(-1px)}
+.stunden{position:absolute;left:0;right:0;top:46px;height:18px;font-size:12.5px;color:var(--still);font-variant-numeric:tabular-nums}
+.stunden span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+.fuss{position:fixed;right:max(4vw,16px,env(safe-area-inset-right));top:max(30px,env(safe-area-inset-top));font-size:13px;color:var(--still);text-align:right;z-index:2;max-width:260px;line-height:1.45}
+.fuss a{color:var(--leise)}
+.stand{color:var(--leise)}
+/* Bahn-Ansicht */
+.karte{position:fixed;z-index:3;left:max(4vw,16px,env(safe-area-inset-left));top:max(28px,env(safe-area-inset-top));width:min(380px,40vw);background:rgba(6,9,18,.78);border:1px solid var(--linie);border-radius:16px;padding:20px 22px 18px;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);opacity:0;transform:translateY(8px);transition:opacity .5s,transform .5s;pointer-events:none;max-height:calc(100% - 56px);overflow:auto}
+.karte.da{opacity:1;transform:none;pointer-events:auto}
+.zurueck{all:unset;cursor:pointer;color:var(--leise);font-size:14.5px;display:inline-flex;gap:6px;align-items:center;padding:6px 0;margin-bottom:6px}
+.zurueck:hover,.zurueck:focus-visible{color:#fff}
+.karte h2{font:400 28px/1.12 "Fraunces",serif;letter-spacing:-.015em;margin:4px 0 6px}
+.karte .wo{color:var(--leise);margin:0 0 14px;font-size:15px}
+.werte{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;margin:0 0 14px;font-size:15px}
+.werte dt{color:var(--still)}
+.werte dd{margin:0;font-variant-numeric:tabular-nums}
+.satz{margin:0 0 10px;font-size:15.5px;line-height:1.5}
+.satz.komet{color:var(--komet)}
+.klein{font-size:13px;color:var(--still);margin:10px 0 0}
+.schild{position:fixed;z-index:2;left:0;top:0;font-size:13px;color:var(--leise);pointer-events:none;white-space:nowrap;transform:translate(-50%,-50%);text-shadow:0 0 6px #000,0 0 3px #000}
+.schild.gross{color:var(--ink);font-size:14px}
+.schild.komet{color:var(--komet)}
+.schild.staub{color:var(--glut)}
+.blende{position:fixed;inset:0;background:radial-gradient(circle at 50% 50%,rgba(255,236,210,.9),rgba(4,6,12,1) 70%);opacity:0;pointer-events:none;z-index:4;transition:opacity .45s}
+.blende.an{opacity:1}
+.laden{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);color:var(--leise);font-size:15px;z-index:5;text-align:center;transition:opacity .6s}
+.laden.weg{opacity:0;pointer-events:none}
+.fehler{color:#ffb4a0}
+@media (max-width:760px){
+  .kopf{width:auto;right:16px;top:max(16px,env(safe-area-inset-top))}
+  h1{font-size:34px;margin:0 0 2px}
+  .unter{display:none}
+  .zaehler{gap:8px}
+  .zahl{font-size:38px}
+  .uhr{font-size:15px;margin-top:2px}
+  .stroeme,.farbe{display:none}
+  .fuss{top:auto;right:16px;left:16px;bottom:calc(152px + env(safe-area-inset-bottom));font-size:12px;max-width:none;text-align:left;pointer-events:auto}
+  .fuss .lang{display:none}
+  .leiste{grid-template-columns:auto 1fr;gap:12px;padding-top:44px}
+  .chips{position:absolute;left:16px;right:16px;top:6px;display:flex;gap:8px;overflow-x:auto;scrollbar-width:none}
+  .chips::-webkit-scrollbar{display:none}
+  .chips button{all:unset;flex:none;padding:6px 12px;border-radius:999px;border:1px solid var(--linie);font-size:13.5px;color:var(--leise);background:rgba(255,255,255,.04)}
+  .chips button[aria-pressed=true]{color:#fff;background:rgba(255,194,122,.16);border-color:rgba(255,194,122,.4)}
+  .tipp{bottom:calc(206px + env(safe-area-inset-bottom));font-size:13.5px}
+  .karte{left:12px;right:12px;width:auto;top:auto;bottom:max(12px,env(safe-area-inset-bottom));max-height:46%;padding:12px 16px 12px}
+  .karte .klein{display:none}
+  .karte h2{font-size:23px}
+  .werte{font-size:14px;gap:4px 12px}
+  .satz{font-size:14.5px}
+}
+@media (min-width:761px){.chips{display:none}}
+/* Handy quer: wenig Höhe — nur Titel, Zähler, Uhr; Tipp nach rechts, damit er die Uhr nicht verdeckt */
+@media (min-width:761px) and (max-height:520px){
+  .kopf{top:max(14px,env(safe-area-inset-top))}
+  h1{font-size:30px;margin:0 0 2px}
+  .unter,.stroeme,.farbe{display:none}
+  .zahl{font-size:36px}
+  .uhr{font-size:14.5px;margin-top:2px}
+  .fuss .lang{display:none}
+  .tipp{left:auto;right:max(4vw,16px,env(safe-area-inset-right));transform:none;bottom:calc(96px + env(safe-area-inset-bottom));font-size:13.5px}
+  .karte{top:max(10px,env(safe-area-inset-top));max-height:calc(100% - 20px);padding:12px 16px}
+  .karte .klein{display:none}
+  .karte h2{font-size:22px}
+}
+@media (prefers-reduced-motion:reduce){.karte,.blende,.tipp{transition:none}}
+</style>
+</head>
+<body>
+<canvas id="welt" aria-label="Erdkugel mit den Sternschnuppen eines Tages"></canvas>
+<div class="laden" id="laden">Sternschnuppen werden geladen …</div>
+
+<header class="kopf" id="kopf">
+  <h1>Sternenstaub</h1>
+  <p class="unter">Jeder Strich ist eine echte Sternschnuppe aus den 24 Stunden, die das Kameranetz zuletzt berechnet hat.</p>
+  <div class="zaehler"><span class="zahl" id="zahl">0</span><span class="von" id="von">Sternschnuppen</span></div>
+  <p class="uhr" id="uhr">&nbsp;</p>
+  <ul class="stroeme" id="stroeme" aria-label="Meteorströme"></ul>
+  <div class="farbe" aria-hidden="true">Farbe zeigt das Tempo<i></i><div><span>12 km/s</span><span>40</span><span>72 km/s</span></div></div>
+</header>
+
+<aside class="fuss" id="fuss">
+  <span class="stand" id="stand"></span><br>
+  <span class="lang">Ozeane wirken leer, weil dort keine Kameras stehen. Spuren stark überhöht.<br></span>
+  Daten: <a href="https://globalmeteornetwork.org/" target="_blank" rel="noopener">Global Meteor Network</a> · <a href="quellen.html">Quellen</a>
+</aside>
+
+<div class="tipp" id="tipp">Tippe eine Sternschnuppe an: sie fliegt ihre Bahn zurück</div>
+
+<nav class="leiste" aria-label="Zeitraffer">
+  <div class="chips" id="chips"></div>
+  <button class="spiel" id="spiel" type="button" aria-label="Anhalten"><svg viewBox="0 0 24 24" id="spielBild"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></button>
+  <div class="zeit" id="zeit" role="slider" aria-label="Zeitpunkt innerhalb der 24 Stunden" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+    <div class="balken" id="balken"></div>
+    <div class="kopfmarke" id="kopfmarke"></div>
+    <div class="stunden" id="stunden"></div>
+  </div>
+</nav>
+
+<section class="karte" id="karte" aria-live="polite" inert>
+  <button class="zurueck" id="zurueck" type="button">← Zurück zur Erde</button>
+  <h2 id="kTitel"></h2>
+  <p class="wo" id="kWo"></p>
+  <dl class="werte" id="kWerte"></dl>
+  <p class="satz" id="kSatz1"></p>
+  <p class="satz komet" id="kSatz2"></p>
+  <p class="klein" id="kKlein"></p>
+</section>
+<div id="schilder"></div>
+<div class="blende" id="blende"></div>
+
+<script type="module" src="js/sternenstaub.mjs"></script>
+</body>
+</html>
