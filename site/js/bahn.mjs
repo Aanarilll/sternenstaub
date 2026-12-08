@@ -23,9 +23,12 @@ export function vektor(lat, lon, r = 1) {
   return [r * Math.cos(la) * Math.cos(lo), r * Math.sin(la), -r * Math.cos(la) * Math.sin(lo)];
 }
 
-// Erde heliozentrisch zur Zeit t (three-Achsen)
+// Erde heliozentrisch zur Zeit t (three-Achsen), ekliptikal J2000 wie die GMN-Bahnen.
+// sonnenpunkt().L gilt für das Äquinoktium DES DATUMS; zurück auf J2000 muss die Präzession (1,397° je Jahrhundert,
+// 2026 ≈ 0,38° ≈ 9 Stunden Erdlauf) abgezogen werden. Gemessen 08.12.: ohne diese Korrektur lag der Bahnknoten der
+// 2.494 Staubbahnen im Median 0,369° neben der Erde — genau dieser Betrag.
 export function erdeOrt(t) {
-  const s = sonnenpunkt(t), l = (s.L + 180) * RAD;
+  const s = sonnenpunkt(t), l = (s.L + 180 - 1.396971 * tage(t) / 36525) * RAD;
   return [s.r * Math.cos(l), 0, -s.r * Math.sin(l)];
 }
 
@@ -51,6 +54,24 @@ export function mAusNu(e, nugrad) {
   const n = nugrad * RAD, E = 2 * Math.atan2(Math.sqrt(1 - e) * Math.sin(n / 2), Math.sqrt(1 + e) * Math.cos(n / 2));
   return (E - e * Math.sin(E)) / RAD;
 }
+// Offene Bahnen (e ≥ 1): „mittlere Anomalie“ als Zeitmaß, damit der Lichtpunkt auch dort nach Kepler läuft
+// (schnell nahe der Sonne, langsam draußen). Hyperbel: M = e·sinh H − H; Parabel (e = 1): Barker, M = D + D³/3 mit D = tan(ν/2).
+// Einheit: Bogenmaß, nur Verhältnisse werden gebraucht.
+export function mOffenAusNu(e, nugrad) {
+  const n = nugrad * RAD;
+  if (Math.abs(e - 1) < 1e-6) { const D = Math.tan(n / 2); return D + D ** 3 / 3; }
+  const H = 2 * Math.atanh(Math.sqrt((e - 1) / (e + 1)) * Math.tan(n / 2));
+  return e * Math.sinh(H) - H;
+}
+export function nuOffenAusM(e, M) {
+  if (Math.abs(e - 1) < 1e-6) { // Barker: D³ + 3D − 3M = 0 (Cardano)
+    const w = Math.cbrt(1.5 * M + Math.sqrt(2.25 * M * M + 1));
+    return 2 * Math.atan(w - 1 / w) / RAD;
+  }
+  let H = Math.asinh(M / e);
+  for (let k = 0; k < 60; k++) { const d = (e * Math.sinh(H) - H - M) / (e * Math.cosh(H) - 1); H -= d; if (Math.abs(d) < 1e-12) break; }
+  return 2 * Math.atan(Math.sqrt((e + 1) / (e - 1)) * Math.tanh(H / 2)) / RAD;
+}
 
 // An welchem Knoten traf das Staubkorn die Erde? Liefert wahre Anomalie (Grad) des Knotens, der näher an der Erde liegt.
 export function treffNu(b, erde) {
@@ -63,21 +84,39 @@ export function treffNu(b, erde) {
   return best ? best.nu : 0;
 }
 
-// Planeten: mittlere Bahnelemente J2000 (Standish), Länge L und Perihellänge w in Grad
+// Planeten: Keplersche Elemente J2000 mit Änderung je Jahrhundert, E. M. Standish (JPL), Tabelle 1 (gültig 1800–2050).
+// Je Planet: [a, e, I, L, Perihellänge ϖ, Knotenlänge Ω] und darunter die Raten pro Julianischem Jahrhundert.
+// Gegenprobe 07.12.2026 gegen JPL Horizons: Abweichung der Länge ≤ 0,05° (ohne Raten waren es bis 0,32° bei Jupiter).
 export const PLANETEN = [
-  { name: 'Merkur', a: 0.38710, e: 0.20563, i: 7.005, L: 252.25, w: 77.46, O: 48.33 },
-  { name: 'Venus', a: 0.72333, e: 0.00677, i: 3.39, L: 181.98, w: 131.60, O: 76.68 },
-  { name: 'Erde', a: 1.00000, e: 0.01671, i: 0.0, L: 100.46, w: 102.94, O: 0 },
-  { name: 'Mars', a: 1.52371, e: 0.09339, i: 1.85, L: -4.55, w: -23.94, O: 49.56 },
-  { name: 'Jupiter', a: 5.2029, e: 0.0484, i: 1.30, L: 34.40, w: 14.73, O: 100.47 },
-  { name: 'Saturn', a: 9.5367, e: 0.0539, i: 2.49, L: 49.94, w: 92.60, O: 113.66 },
-  { name: 'Uranus', a: 19.189, e: 0.0473, i: 0.77, L: 313.24, w: 170.95, O: 74.02 },
-  { name: 'Neptun', a: 30.0699, e: 0.0086, i: 1.77, L: -55.12, w: 44.96, O: 131.78 },
-];
-export const planetBahn = p => ({ e: p.e, i: p.i, peri: p.w - p.O, node: p.O, q: p.a * (1 - p.e), a: p.a });
+  { name: 'Merkur', el: [0.38709927, 0.20563593, 7.00497902, 252.25032350, 77.45779628, 48.33076593],
+    rate: [0.00000037, 0.00001906, -0.00594749, 149472.67411175, 0.16047689, -0.12534081] },
+  { name: 'Venus', el: [0.72333566, 0.00677672, 3.39467605, 181.97909950, 131.60246718, 76.67984255],
+    rate: [0.00000390, -0.00004107, -0.00078890, 58517.81538729, 0.00268329, -0.27769418] },
+  { name: 'Erde', el: [1.00000261, 0.01671123, -0.00001531, 100.46457166, 102.93768193, 0.0],
+    rate: [0.00000562, -0.00004392, -0.01294668, 35999.37244981, 0.32327364, 0.0] },
+  { name: 'Mars', el: [1.52371034, 0.09339410, 1.84969142, -4.55343205, -23.94362959, 49.55953891],
+    rate: [0.00001847, 0.00007882, -0.00813131, 19140.30268499, 0.44441088, -0.29257343] },
+  { name: 'Jupiter', el: [5.20288700, 0.04838624, 1.30439695, 34.39644051, 14.72847983, 100.47390909],
+    rate: [-0.00011607, -0.00013253, -0.00183714, 3034.74612775, 0.21252668, 0.20469106] },
+  { name: 'Saturn', el: [9.53667594, 0.05386179, 2.48599187, 49.95424423, 92.59887831, 113.66242448],
+    rate: [-0.00125060, -0.00050991, 0.00193609, 1222.49362201, -0.41897216, -0.28867794] },
+  { name: 'Uranus', el: [19.18916464, 0.04725744, 0.77263783, 313.23810451, 170.95427630, 74.01692503],
+    rate: [-0.00196176, -0.00004397, -0.00242939, 428.48202785, 0.40805281, 0.04240589] },
+  { name: 'Neptun', el: [30.06992276, 0.00859048, 1.77004347, -55.12002969, 44.96476227, 131.78422574],
+    rate: [0.00026291, 0.00005105, 0.00035372, 218.45945325, -0.32241464, -0.01005647] },
+].map(p => ({ ...p, a: p.el[0] }));
+// Elemente zur Zeit t (ms). Zeitskala UTC statt TDB: 69 s Unterschied, für die Darstellung bedeutungslos.
+export function planetElemente(p, t) {
+  const T = tage(t) / 36525, [a, e, i, L, w, O] = p.el.map((x, k) => x + p.rate[k] * T);
+  return { a, e, i, L, w, O };
+}
+export const planetBahn = (p, t = Date.UTC(2000, 0, 1, 12)) => {
+  const x = planetElemente(p, t);
+  return { e: x.e, i: x.i, peri: x.w - x.O, node: x.O, q: x.a * (1 - x.e), a: x.a };
+};
 export function planetOrt(p, t) {
-  const n = 0.9856076686 / p.a ** 1.5, M = p.L + n * tage(t) - p.w;
-  return ortBeiNu(planetBahn(p), nuAusM(p.e, M));
+  const x = planetElemente(p, t);
+  return ortBeiNu(planetBahn(p, t), nuAusM(x.e, x.L - x.w));
 }
 
 // Ort eines Kometen/Asteroiden aus JPL-Elementen mit Perihelzeit tp (Julianisches Datum) zur Zeit t

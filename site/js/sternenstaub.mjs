@@ -149,6 +149,12 @@ async function ladeDaten() {
   return d;
 }
 
+// Tempo beim Eintritt in die Lufthülle: GMN gibt vg = geozentrisch OHNE Erdanziehung. Die Anziehung beschleunigt
+// jedes Korn zusätzlich (Energiesatz): v² = vg² + v_flucht², v_flucht in ~100 km Höhe = 11,1 km/s.
+// Damit liegt jede Schnuppe zwischen 11,1 und ~73 km/s — wie es die Physik verlangt.
+const eintritt = vg => Number.isFinite(vg) ? Math.sqrt(vg * vg + 11.1 * 11.1) : NaN;
+// Farbe nach Eintrittstempo: langsame Schnuppen leuchten eher gelb-orange (Natrium, Eisen), schnelle eher
+// weiß bis blaugrün (Magnesium, angeregter Luftsauerstoff) — grobe Tendenz aus Meteorspektren, keine Messung je Schnuppe
 const tempoFarbe = vg => {
   const st = [[12, [1.0, 0.45, 0.16]], [26, [1.0, 0.78, 0.48]], [40, [1.0, 0.95, 0.86]], [56, [0.62, 0.94, 1.0]], [72, [0.52, 0.70, 1.0]]];
   if (!(vg > st[0][0])) return st[0][1];
@@ -181,7 +187,7 @@ function baueSchnuppen() {
     if (!codes.includes(code)) codes.push(code);
     stromZahl.set(code, (stromZahl.get(code) || 0) + 1);
     M.push({ t: g('t') * 1000, aT: (g('t') * 1000 - t0) / 1000 / spanne * LOOP, code, ci: codes.indexOf(code),
-      A, E: E.multiplyScalar(rE), hell, farbe: tempoFarbe(g('vg')), roh: z, I });
+      A, E: E.multiplyScalar(rE), hell, farbe: tempoFarbe(eintritt(g('vg'))), roh: z, I });
   }
   M.sort((a, b) => a.aT - b.aT);
 }
@@ -477,7 +483,7 @@ function baueSonnensystem(m) {
   // Planeten
   for (const p of B.PLANETEN) {
     const ist = p.name === 'Erde';
-    sonnGruppe.add(bahnLinie(B.planetBahn(p), ist ? 0x6fa8ff : 0xb8c4e0, ist ? 0.55 : 0.2, -180, 180, 256));
+    sonnGruppe.add(bahnLinie(B.planetBahn(p, t), ist ? 0x6fa8ff : 0xb8c4e0, ist ? 0.55 : 0.2, -180, 180, 256));
     const o = new THREE.Vector3(...(ist ? erde : B.planetOrt(p, t)));
     const s = punkt(ist ? 0x7fb4ff : 0xe8ecf6, ist ? 0.022 : 0.014); s.position.copy(o); sonnGruppe.add(s);
     objs.schilder.push({ el: schild(p.name, ist ? 'gross' : ''), pos: o, min: p.a });
@@ -516,7 +522,7 @@ function baueSonnensystem(m) {
     if (ort) {
       const ks = new THREE.Sprite(new THREE.SpriteMaterial({ map: kometTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, color: 0xffffff }));
       ks.center.set(0.5, 1 - 36 / 256); ks.position.set(...ort); ks.userData.komet = true; sonnGruppe.add(ks); objs.komet = ks;
-      objs.schilder.push({ el: schild(`${k.name} · Ort heute`, 'komet'), pos: ks.position, min: 0, versatz: 18 });
+      objs.schilder.push({ el: schild(`${k.name} · Ort an diesem Tag`, 'komet'), pos: ks.position, min: 0, versatz: 18 });
     }
   }
   const M0 = !offen && gueltig ? B.mAusNu(bahn.e, nuT) : 0;
@@ -532,10 +538,12 @@ function staubOrt(s) {
   const { bahn } = s;
   if (!s.gueltig) return s.erde;
   if (!s.offen) return new THREE.Vector3(...B.ortBeiNu(bahn, B.nuAusM(bahn.e, s.M0 - 360 * s.lauf / s.T)));
-  // offen: rückwärts entlang der Bahn bis 8 AE, dann stehen bleiben
+  // offen: rückwärts entlang der Bahn bis 8 AE, dann stehen bleiben — gleichmäßig in der (hyperbolischen) mittleren
+  // Anomalie, also mit Keplers Tempo-Verhältnis: nahe der Sonne schnell, draußen langsam
   const nuMax = Math.acos(Math.max(-1, Math.min(1, (bahn.q * (1 + bahn.e) / 8 - 1) / bahn.e))) / Math.PI * 180;
-  const nu = Math.max(-nuMax, s.nuT - (s.nuT + nuMax) * Math.min(1, s.lauf / s.T));
-  return new THREE.Vector3(...B.ortBeiNu(bahn, nu));
+  const m0 = B.mOffenAusNu(bahn.e, s.nuT), m1 = B.mOffenAusNu(bahn.e, -nuMax);
+  const nu = B.nuOffenAusM(bahn.e, m0 + (m1 - m0) * Math.min(1, s.lauf / s.T));
+  return new THREE.Vector3(...B.ortBeiNu(bahn, Math.max(-nuMax, nu)));
 }
 
 function sonnBild(dt) {
@@ -656,7 +664,8 @@ function fuelleKarte(m) {
   $('kWo').textContent = `${zeitDe(m.t)} Uhr · über ${zahlDe(Math.abs(lat), 1)}° ${lat >= 0 ? 'N' : 'S'}, ${zahlDe(Math.abs(lon), 1)}° ${lon >= 0 ? 'O' : 'W'}` +
     (laender.length ? ` · gefilmt von ${g('stat') || 'mehreren'} Kameras in ${laender.join(', ').replace(/, ([^,]*)$/, ' und $1')}` : '');
   const w = [];
-  if (Number.isFinite(g('vg'))) w.push(['Tempo', `${zahlDe(g('vg'), 1)} km/s · ${zahlDe(Math.round(g('vg') * 3600 / 1000) * 1000)} km/h`]);
+  const v = eintritt(g('vg'));
+  if (Number.isFinite(v)) w.push(['Tempo', `${zahlDe(v, 1)} km/s · ${zahlDe(Math.round(v * 3600 / 1000) * 1000)} km/h beim Eintritt in die Lufthülle`]);
   if (Number.isFinite(g('hB'))) w.push(['Glühte', `von ${zahlDe(g('hB'))} bis ${zahlDe(g('hE'))} km Höhe` + (g('dauer') > 0 ? `, ${zahlDe(g('dauer'), 1)} s lang` : '')]);
   if (Number.isFinite(g('mag'))) w.push(['Helligkeit', `${zahlDe(g('mag'), 1)} mag${g('mag') <= -4 ? ' · Feuerkugel' : g('mag') <= 0 ? ' · heller als die meisten Sterne' : ''}`]);
   const mv = vergleichMasse(g('masse')); if (mv) w.push(['Masse', `${g('masse') * 1e6 < 1 ? zahlDe(g('masse') * 1e6, 2) : zahlDe(g('masse') * 1e6, 0)} mg, ${mv} (geschätzt)`]);
@@ -673,8 +682,9 @@ function fuelleKarte(m) {
   const k = KOMET[m.code];
   $('kSatz2').textContent = k ? `Es gehört zum Strom der ${genitiv(stromName(m.code))}: Staub, den ${k.art === 'Komet' ? 'der Komet' : 'der Asteroid'} ${k.name} auf seiner Bahn verliert. Seine Bahn leuchtet türkis.` :
     m.code ? 'Für diesen Strom ist kein Mutterkörper sicher bekannt.' : 'Keinem bekannten Strom zugeordnet: ein Einzelgänger aus dem Staub, der überall zwischen den Planeten treibt.';
-  $('kKlein').textContent = ['Bahn gemessen vom Global Meteor Network', 'Planeten aus mittleren Bahnelementen',
-    ...(k ? [`${k.art === 'Komet' ? 'Kometenbahn' : 'Bahn des Mutterkörpers'}: JPL Small-Body Database`] : [])].join(' · ') + '. Größen nicht maßstäblich.';
+  $('kKlein').textContent = ['Bahn gemessen vom Global Meteor Network', 'Planeten aus Bahnelementen nach Standish (JPL)',
+    ...(k ? [`${k.art === 'Komet' ? 'Kometenbahn' : 'Bahn des Mutterkörpers'}: JPL Small-Body Database`] : [])].join(' · ') +
+    '. Bahnen und Abstände maßstäblich, die Punkte viel zu groß. Der Lichtpunkt läuft mit Keplers Tempo: nahe der Sonne schnell, draußen langsam.';
 }
 
 // ---------- Hauptschleife ----------

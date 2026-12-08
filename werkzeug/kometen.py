@@ -19,7 +19,7 @@ ZUORDNUNG = {  # IAU-Code -> (SBDB-Suchname, Anzeigename, Art, Schauer-Name deut
 }
 
 def hole(sstr):
-    url = "https://ssd-api.jpl.nasa.gov/sbdb.api?" + urllib.parse.urlencode({"sstr": sstr})
+    url = "https://ssd-api.jpl.nasa.gov/sbdb.api?" + urllib.parse.urlencode({"sstr": sstr, "full-prec": "1"})  # ohne full-prec rundet die API stark (Phaethon e=0.89, Ω=265.0 statt 265.10)
     with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "sternenstaub-bau"}), timeout=40) as r:
         j = json.load(r)
     el = {e["name"]: e["value"] for e in j["orbit"]["elements"]}
