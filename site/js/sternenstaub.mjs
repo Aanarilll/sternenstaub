@@ -69,15 +69,15 @@ const sonne = new THREE.Vector3(1, 0, 0);
 // Scharfer Flicken (NASA Blue Marble + Black Marble, ≈1 km je Bildpunkt) um den Ort, den man gerade ansieht:
 // 3×3 Zellen à 9°, zusammengesetzt auf einer Leinwand. Fehlende Zellen bleiben durchsichtig → dort die 4k-Kugel.
 const leerTex = new THREE.DataTexture(new Uint8Array(4), 1, 1); leerTex.needsUpdate = true;
-const detail = { t: { value: leerTex }, n: { value: leerTex }, b: { value: new THREE.Vector3(0, 0, 1) }, mix: { value: 0 } };
+const detail = { t: { value: leerTex }, n: { value: leerTex }, b: { value: new THREE.Vector3(0, 0, 1) }, mix: { value: 0 }, lod: { value: 3.32 } };
 const erdeMat = new THREE.ShaderMaterial({
   uniforms: { tag: { value: tex('tag_' + K) }, nacht: { value: tex('nacht_' + K) }, wolken: { value: tex('wolken_2k', true) },
     sonne: { value: sonne }, kam: { value: new THREE.Vector3() }, zeit: { value: 0 },
-    detT: detail.t, detN: detail.n, detB: detail.b, detMix: detail.mix },
+    detT: detail.t, detN: detail.n, detB: detail.b, detMix: detail.mix, detLod: detail.lod },
   vertexShader: `varying vec3 vN; varying vec2 vUv;
     void main(){ vN = normalize(position); vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
   fragmentShader: `uniform sampler2D tag; uniform sampler2D nacht; uniform sampler2D wolken; uniform vec3 sonne; uniform vec3 kam; uniform float zeit;
-    uniform sampler2D detT; uniform sampler2D detN; uniform vec3 detB; uniform float detMix;
+    uniform sampler2D detT; uniform sampler2D detN; uniform vec3 detB; uniform float detMix; uniform float detLod;
     varying vec3 vN; varying vec2 vUv;
     void main(){
       vec3 n = normalize(vN);
@@ -90,12 +90,16 @@ const erdeMat = new THREE.ShaderMaterial({
         vec2 p = vec2(mod(lon - detB.x + 720.0, 360.0), detB.y - lat) / detB.z;
         if (p.x < 1.0 && p.y > 0.0 && p.y < 1.0) {
           vec2 q = vec2(p.x, 1.0 - p.y);
-          vec4 dt = texture2D(detT, q);
-          dm = dt.a * detMix * smoothstep(0.0, 0.14, p.x) * smoothstep(1.0, 0.86, p.x) * smoothstep(0.0, 0.14, p.y) * smoothstep(1.0, 0.86, p.y);
-          // an die Grundkarte angeglichen (gemessen 08.12. über Mitteleuropa): Black Marble trägt einen bläulichen
-          // Mondlicht-Grund, den die Grundkarte nicht hat → abziehen; Blue Marble ist dort ~1,75× dunkler
-          vec3 dn = max(texture2D(detN, q).rgb - vec3(0.023, 0.039, 0.051), 0.0) * 1.3;
-          tagT = mix(tagT, min(dt.rgb * 1.75, 1.0), dm); nachtT = mix(nachtT, dn, dm);
+          // Nur die FEINE Zeichnung des Flickens wird übernommen, Farbe und Helligkeit bleiben die der Grundkarte:
+          // Flicken geteilt durch sich selbst, auf Grundkarten-Schärfe weichgezeichnet (Mip-Stufe detLod = log2(Flicken-
+          // schärfe / Kartenschärfe), siehe ladeDetail). Eine feste Angleichung (×1,75) passte nur über Land;
+          // über dem Meer ist Blue Marble ~3× dunkler als die Grundkarte → dunkles Quadrat (Prüffund 08.12., Neuseeland).
+          vec4 dt = texture2D(detT, q), dL = textureLod(detT, q, detLod);
+          vec3 dtL = dL.rgb / max(dL.a, 0.01);                 // fehlende Zellen sind durchsichtig-schwarz → herausrechnen
+          dm = smoothstep(0.75, 1.0, dL.a) * dt.a * detMix * smoothstep(0.0, 0.14, p.x) * smoothstep(1.0, 0.86, p.x) * smoothstep(0.0, 0.14, p.y) * smoothstep(1.0, 0.86, p.y);
+          vec4 nH = texture2D(detN, q), nL = textureLod(detN, q, detLod);
+          tagT = mix(tagT, tagT * clamp((dt.rgb + 0.03) / (dtL + 0.03), 0.4, 2.5), dm);
+          nachtT = mix(nachtT, max(nachtT + (nH.rgb - nL.rgb / max(nL.a, 0.01)) * 1.3, 0.0), dm); // Lichter: Feinheit dazu
         }
       }
       vec3 tagF = tagT * (0.30 + 0.62 * smoothstep(-0.04, 0.5, s));
@@ -132,7 +136,10 @@ erdSzene.add(new THREE.Mesh(new THREE.SphereGeometry(1.085, 96, 64), luftMat));
 
 // ---------- Scharfe Erde: Flicken nachladen ----------
 // Nur dort, wo Kameras des Netzes stehen, liegen Zellen bereit (werkzeug/zellen.py + erdkacheln.py).
-const DET_PX = gross ? 1024 : 512; // je Zelle; am Handy halbe Auflösung (3×3 Zellen à 1024² wären ~100 MB Grafikspeicher)
+// je Zelle; am Handy halbe Auflösung (3×3 Zellen à 1024² wären ~100 MB Grafikspeicher). `gross` allein reicht dafür nicht:
+// fast jedes Handy hat über 1.700 Gerätepixel (390×844 bei 3-fach = 2.532) — Prüffund 08.12.
+const handy = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) <= 600;
+const DET_PX = gross && !handy ? 1024 : 512;
 let detZellen = null, detKern = null, detSchluessel = '', detLaedt = false, detZiel = 0;
 fetch('textures/detail/index.json').then(r => r.ok ? r.json() : null)
   .then(j => {
@@ -167,6 +174,7 @@ async function ladeDetail(lat, lon) {
     detail.mix.value = 0; detZiel = 1;
     detail.t.value = neu(lt); detail.n.value = neu(ln);
     detail.b.value.set(((c - 1 + 40) % 40) * 9 - 180, 90 - r0 * 9, 27);
+    detail.lod.value = Math.log2(N / ((K === '4k' ? 4096 : 2048) * 27 / 360)); // Flicken so weich wie die Grundkarte
     for (const t of alt) if (t !== leerTex) t.dispose();
     detSchluessel = schl;
   } finally { detLaedt = false; }
@@ -617,13 +625,13 @@ function baueKomet(k) {
           gl_Position = projectionMatrix * modelViewMatrix * vec4(P, 1.0);
           // Punktgröße wächst mit der Bildschirmlänge des Schweifs, damit er nah wie fern ein Schleier bleibt
           // große, schwache Punkte: zusammen ein weicher Schleier statt Körner; Helligkeit ∝ 1/Fläche bleibt gleich
-          float sz = clamp(uPxL / 45.0, 1.6, 26.0) * (0.55 + 0.9 * (1.0 - t));
+          float sz = clamp(uPxL / 26.0, 1.6, 40.0) * (0.55 + 0.9 * (1.0 - t)); // /45 war körnig (Prüffund 08.12., Fotos Encke/Mellish)
           gl_PointSize = sz * uPx;
-          vA *= min(1.0, 7.0 / (sz * sz));
+          vA *= min(1.0, 9.5 / (sz * sz)); // 9,5 statt 7: gleicht den weicheren Punktrand aus (gleiche Gesamthelligkeit)
           if (uStark < 0.003) gl_PointSize = 0.0;
         }`,
       fragmentShader: `varying float vA; varying float vT;
-        void main(){ float d = length(gl_PointCoord - 0.5) * 2.0; float w = exp(-d * d * 2.2) * (1.0 - smoothstep(0.85, 1.0, d));
+        void main(){ float d = length(gl_PointCoord - 0.5) * 2.0; float w = exp(-d * d * 3.0) * (1.0 - smoothstep(0.7, 1.0, d));
           vec3 c = ${art === 'ion' ? 'mix(vec3(0.55, 0.78, 1.0), vec3(0.30, 0.48, 1.0), vT)' : 'mix(vec3(1.0, 0.96, 0.86), vec3(1.0, 0.80, 0.55), vT)'};
           gl_FragColor = vec4(c * w * vA * ${art === 'ion' ? '1.1' : '0.9'}, 1.0); }`,
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
@@ -672,7 +680,7 @@ const erdeS = new THREE.Group();
 const erdeKoerper = new THREE.Mesh(new THREE.SphereGeometry(1, 96, 64), new THREE.ShaderMaterial({
   uniforms: { tag: erdeMat.uniforms.tag, nacht: erdeMat.uniforms.nacht, wolken: erdeMat.uniforms.wolken, zeit: erdeMat.uniforms.zeit,
     sonne: { value: new THREE.Vector3(1, 0, 0) }, kam: { value: new THREE.Vector3() },
-    detT: detail.t, detN: detail.n, detB: detail.b, detMix: detail.mix },
+    detT: detail.t, detN: detail.n, detB: detail.b, detMix: detail.mix, detLod: detail.lod },
   vertexShader: erdeMat.vertexShader, fragmentShader: erdeMat.fragmentShader }));
 erdeKoerper.add(new THREE.Mesh(new THREE.SphereGeometry(1.085, 96, 64), new THREE.ShaderMaterial({
   uniforms: { sonne: erdeKoerper.material.uniforms.sonne }, vertexShader: luftMat.vertexShader, fragmentShader: luftMat.fragmentShader,
@@ -695,7 +703,15 @@ glutSp.visible = false; sonnSzene.add(glutSp);
 
 function bahnLinie(b, farbe, deckkraft, nuVon = -180, nuBis = 180, schritte = 512) {
   const pts = [];
-  for (let k = 0; k <= schritte; k++) { const o = B.ortBeiNu(b, nuVon + (nuBis - nuVon) * k / schritte); if (o.every(Number.isFinite)) pts.push(new THREE.Vector3(...o)); }
+  // Geschlossene Bahn ganz: gleichmäßig in der exzentrischen Anomalie E statt in ν. Gleichmäßig in ν liegen bei
+  // langgestreckten Bahnen draußen mehrere AE zwischen zwei Punkten (Mellish: ν 170°→180° = 17→54 AE in ~28 Punkten);
+  // die Sehnen verfehlen den Kometen dann so weit, dass seine Bahn im nahen Zeitraffer-Bild ganz fehlte (Prüffund 08.12.)
+  const ganz = b.e < 1 && nuVon <= -180 && nuBis >= 180;
+  for (let k = 0; k <= schritte; k++) {
+    let nu = nuVon + (nuBis - nuVon) * k / schritte;
+    if (ganz) { const E = Math.PI * (2 * k / schritte - 1); nu = 2 * Math.atan2(Math.sqrt(1 + b.e) * Math.sin(E / 2), Math.sqrt(1 - b.e) * Math.cos(E / 2)) * 180 / Math.PI; }
+    const o = B.ortBeiNu(b, nu); if (o.every(Number.isFinite)) pts.push(new THREE.Vector3(...o));
+  }
   const g = new THREE.BufferGeometry().setFromPoints(pts);
   const l = new THREE.Line(g, new THREE.LineBasicMaterial({ color: farbe, transparent: true, opacity: deckkraft, depthWrite: false, blending: THREE.AdditiveBlending }));
   l.userData.basis = deckkraft; return l;
@@ -761,7 +777,10 @@ function baueSonnensystem(m) {
   const k = KOMET[m.code];
   let kometQ = 0;
   if (k && [k.e, k.i, k.peri, k.node, k.q].every(Number.isFinite)) {
-    sonnGruppe.add(bahnLinie(k, 0x8ff0d8, 0.42, -179.5, 179.5, 1024));
+    // geschlossene Bahn ganz zeichnen: ±179,5° ließ am Aphel eine sichtbare Lücke (Mellish: ~0,5 AE, genau neben dem Kometen).
+    // 16.384 Punkte (Stücke ≤ 0,02 AE): im Zeitraffer steht die Kamera nur ~0,01 AE vor dem Kometen; längere Stücke ragten
+    // hinter die Kamera und wurden ganz verworfen — die Bahn fehlte im Bild (Prüffund 08.12., gemessen in SwiftShader)
+    sonnGruppe.add(bahnLinie(k, 0x8ff0d8, 0.42, k.e < 1 ? -180 : -179.5, k.e < 1 ? 180 : 179.5, 16384));
     kometQ = k.a ? k.a * (1 + k.e) : 0;
     const ks = baueKomet(k);
     if (ks.userData.stelle(t)) {
@@ -944,7 +963,8 @@ function besuchSchritt(dt, jetzt) {
   const tK = BS.zeitBei(glatt(B_AN, B_AN + B_ZR, b));
   const z = ko.userData.stelle(tK);
   // Blick fast senkrecht auf die Ebene der Schweife (dort sieht man die Krümmung des Staubschweifs), Schweif mittig
-  const Lmax = Math.max(z.Li, z.Ld), dZiel = Math.max(0.01, 2.3 * Lmax);
+  // Hochformat: der Schweif liegt quer, das Bild ist schmal → weiter weg, sonst stand der Kopf außerhalb (Prüffund 08.12., 390×844)
+  const Lmax = Math.max(z.Li, z.Ld), dZiel = Math.max(0.01, 2.3 * Lmax * Math.max(1, 0.8 / kamS.aspect));
   BS.d = BS.d ? BS.d + (dZiel - BS.d) * (1 - Math.exp(-dt * 1.6)) : dZiel;
   const ziel = ko.position.clone().addScaledVector(z.anti, Math.min(Lmax, BS.d) * 0.38);
   const kamZiel = ziel.clone().addScaledVector(z.n, BS.d * 0.86).addScaledVector(z.anti, -BS.d * 0.22).addScaledVector(z.rueck, -BS.d * 0.3);
