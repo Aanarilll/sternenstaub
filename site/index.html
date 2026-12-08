@@ -41,7 +41,7 @@ h1{font:400 clamp(40px,4.6vw,60px)/1.02 "Fraunces",serif;letter-spacing:-.02em;m
 .stroeme .n{font-variant-numeric:tabular-nums;color:var(--still)}
 .stroeme .mk{color:var(--komet);font-size:13px;margin-left:6px}
 .farbe{margin-top:22px;font-size:13.5px;color:var(--still)}
-.farbe i{display:block;height:5px;border-radius:3px;margin:7px 0 5px;background:linear-gradient(90deg,#ff8a3a,#ffd9a0 38%,#fff4e6 52%,#a8f0ff 76%,#8fb8ff)}
+.farbe i{display:block;height:5px;border-radius:3px;margin:7px 0 5px;background:linear-gradient(90deg,#ff5c14,#ffa329 23%,#f5e657 47%,#6bff94 73%,#5cadff)}
 .farbe div{display:flex;justify-content:space-between}
 .tipp{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(132px + env(safe-area-inset-bottom));background:var(--flaeche);border:1px solid var(--linie);padding:9px 16px;border-radius:999px;font-size:14.5px;color:var(--ink);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);transition:opacity .6s;z-index:2;white-space:nowrap;pointer-events:none}
 .tipp.weg{opacity:0}
@@ -142,7 +142,68 @@ h1{font:400 clamp(40px,4.6vw,60px)/1.02 "Fraunces",serif;letter-spacing:-.02em;m
   .karte .klein{display:none}
   .karte h2{font-size:22px}
 }
-@media (prefers-reduced-motion:reduce){.karte,.blende,.tipp{transition:none}}
+
+/* ===== GEGENENTWURF ===== */
+h1{font-weight:350;font-variation-settings:"opsz" 144}
+.unter{color:#b9c1d3;line-height:1.5}
+.zahl{font-weight:250;font-variation-settings:"opsz" 144;color:var(--glut);text-shadow:0 0 28px rgba(255,170,90,.35)}
+.von{color:#c9d0de}
+.uhr{font-size:15px;letter-spacing:.01em;color:#dfe4ee}
+.uhr span{color:#8a93a8}
+.stroeme .n{color:#8a93a8}
+/* Hinweis = Bildunterschrift, kein Scheinknopf */
+.tipp{background:none;border:0;backdrop-filter:none;-webkit-backdrop-filter:none;padding:0 0 0 20px;border-radius:0;
+  font-size:14px;letter-spacing:.01em;color:#dfe4ee;text-shadow:0 0 10px #000,0 0 3px #000}
+.tipp::before{content:"";position:absolute;left:2px;top:50%;width:8px;height:8px;margin-top:-4px;border-radius:50%;
+  background:var(--glut);box-shadow:0 0 0 0 rgba(255,194,122,.7);animation:puls 2.2s ease-out infinite}
+@keyframes puls{0%{box-shadow:0 0 0 0 rgba(255,194,122,.45)}70%,100%{box-shadow:0 0 0 7px rgba(255,194,122,0)}}
+/* Laptop: Hinweis in die linke Spalte, nicht auf die Kugel */
+@media (min-width:761px){
+  .tipp{left:max(4vw,16px);transform:none;bottom:calc(100px + env(safe-area-inset-bottom))}
+  .fuss{font-size:12.5px;max-width:280px;color:#6f7890}
+  .fuss .stand{color:#8a93a8}
+  .leiste{padding-bottom:max(22px,env(safe-area-inset-bottom))}
+  .stunden{font-size:13px;color:#8a93a8}
+}
+/* Farblegende auch auf Laptops mit 768 px Höhe (vorher dort immer ausgeblendet) */
+@media (min-width:761px) and (max-height:900px){.farbe{display:block;margin-top:14px;max-width:260px}}
+@media (min-width:761px) and (max-height:700px){.farbe{display:none}}
+/* Reise + Kometenbesuch: Untertitel lesbar, links wie die Startseite, Schleier statt Textschatten */
+.schleier{position:fixed;left:0;right:0;bottom:0;height:min(42vh,320px);z-index:2;pointer-events:none;opacity:0;transition:opacity .6s;
+  background:linear-gradient(to top,rgba(4,6,12,.92) 0,rgba(4,6,12,.6) 45%,rgba(4,6,12,0))}
+.reise.da~.schleier{opacity:1}
+.reise .r1{font:350 clamp(26px,3vw,40px)/1.15 "Fraunces",serif;font-variation-settings:"opsz" 144;letter-spacing:-.015em;text-wrap:balance}
+.reise .r2{margin-top:10px;font-size:16px;letter-spacing:.01em;text-wrap:balance}
+@media (min-width:761px){
+  .reise{left:max(4vw,16px);transform:none;text-align:left;width:min(560px,44vw);bottom:calc(96px + env(safe-area-inset-bottom))}
+  .ueber{right:auto;left:max(4vw,16px);bottom:max(40px,env(safe-area-inset-bottom))}
+}
+@media (max-width:760px){
+  h1{font-size:30px;margin:0}
+  .unter{display:block;font-size:13.5px;margin:6px 0 14px;max-width:none}
+  .zaehler{gap:10px}
+  .zahl{font-size:52px}
+  .von{font-size:14px}
+  .uhr{font-size:13.5px;margin-top:4px}
+  /* Quellen klein, eine Zeile, unter die Zeitleiste-Chips */
+  .fuss{bottom:calc(150px + env(safe-area-inset-bottom));font-size:11.5px;color:#6f7890}
+  .tipp{bottom:calc(196px + env(safe-area-inset-bottom));font-size:14px;max-width:calc(100% - 48px);text-align:left;text-wrap:balance}
+  /* Chips: rechter Rand blendet aus = sichtbar wischbar */
+  .chips{-webkit-mask-image:linear-gradient(to right,#000 82%,transparent);mask-image:linear-gradient(to right,#000 82%,transparent);padding-right:40px}
+  .chips button{padding:8px 14px;font-size:14px}
+  .leiste{padding-top:50px}
+  .stunden{font-size:12.5px;color:#8a93a8}
+  .reise{bottom:calc(84px + env(safe-area-inset-bottom))}
+  .reise .r1{font-size:27px}
+  .schleier{height:44vh}
+}
+/* Karte am Ende: Titel ausbalanciert, abgeschnittener Text sichtbar als Auslaufen statt harter Kante */
+.karte{background:rgba(6,9,18,.86);padding-bottom:30px;
+  -webkit-mask-image:linear-gradient(#000 calc(100% - 26px),transparent);mask-image:linear-gradient(#000 calc(100% - 26px),transparent)}
+.karte h2{font-weight:350;font-variation-settings:"opsz" 144;text-wrap:balance;hyphens:manual}
+.werte dt{color:#8a93a8}
+@media (min-width:761px){.karte{width:min(420px,34vw)}.karte h2{font-size:30px}}
+@media (prefers-reduced-motion:reduce){.karte,.blende,.tipp,.schleier{transition:none}.tipp::before{animation:none}}
 </style>
 </head>
 <body>
@@ -191,6 +252,7 @@ h1{font:400 clamp(40px,4.6vw,60px)/1.02 "Fraunces",serif;letter-spacing:-.02em;m
 <div class="wahl" id="wahl" role="dialog" aria-label="Sternschnuppe aussuchen"></div>
 <div class="schwebe" id="schwebe" aria-hidden="true"></div>
 <div class="reise" id="reise" aria-live="polite"><p class="r1" id="r1"></p><p class="r2" id="r2"></p></div>
+<div class="schleier" aria-hidden="true"></div>
 <button class="ueber" id="ueber" type="button">Überspringen ›</button>
 
 <script type="module" src="js/sternenstaub.mjs"></script>

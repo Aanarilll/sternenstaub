@@ -238,7 +238,9 @@ const eintritt = vg => Number.isFinite(vg) ? Math.sqrt(vg * vg + 11.1 * 11.1) : 
 // Farbe nach Eintrittstempo: langsame Schnuppen leuchten eher gelb-orange (Natrium, Eisen), schnelle eher
 // weiß bis blaugrün (Magnesium, angeregter Luftsauerstoff) — grobe Tendenz aus Meteorspektren, keine Messung je Schnuppe
 const tempoFarbe = vg => {
-  const st = [[12, [1.0, 0.45, 0.16]], [26, [1.0, 0.78, 0.48]], [40, [1.0, 0.95, 0.86]], [56, [0.62, 0.94, 1.0]], [72, [0.52, 0.70, 1.0]]];
+  // Kräftig gesättigt und OHNE Weiß in der Mitte: übereinanderliegende Striche addieren sich, Weiß ließe die Farbe
+  // schon bei zwei Strichen ausbrennen (designkritik 08.12.: „weiße Klumpen, Tempo-Farbe unsichtbar“)
+  const st = [[12, [1.0, 0.36, 0.08]], [26, [1.0, 0.64, 0.16]], [40, [0.96, 0.90, 0.34]], [56, [0.42, 1.0, 0.58]], [72, [0.36, 0.68, 1.0]]];
   if (!(vg > st[0][0])) return st[0][1];
   for (let k = 1; k < st.length; k++) if (vg <= st[k][0]) {
     const [a, fa] = st[k - 1], [b, fb] = st[k], u = (vg - a) / (b - a); return fa.map((x, j) => x + (fb[j] - x) * u);
@@ -246,6 +248,7 @@ const tempoFarbe = vg => {
   return st[st.length - 1][1];
 };
 
+const MAXMISCH = { blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor };
 function baueSchnuppen() {
   const F = daten.felder, ix = n => F.indexOf(n);
   const I = Object.fromEntries(F.map((n, k) => [n, k]));
@@ -304,8 +307,9 @@ function baueGeometrie() {
   const strich = new THREE.Mesh(g, new THREE.ShaderMaterial({
     // DoubleSide: die Vierecke werden im Shader quer zur Bildschirmrichtung aufgespannt, ihre Drehrichtung ist fest
     // "falsch herum" — mit FrontSide verwarf die Grafikkarte ALLE Striche (gemessen 08.12.)
-    uniforms: uni, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
-    vertexShader: kopfzeilen + `attribute vec2 aEcke; varying vec2 vE; varying vec3 vF; varying float vH, vK, vAkt, vGl, vS;
+    // MAX statt Addieren: übereinanderliegende Striche behalten ihre Farbe (Addieren machte dichte Gruppen weiß, 08.12.)
+    uniforms: uni, transparent: true, depthWrite: false, side: THREE.DoubleSide, ...MAXMISCH,
+    vertexShader: kopfzeilen + `attribute vec2 aEcke; varying vec2 vE; varying vec3 vF; varying float vH, vK, vAkt, vGl, vS, vLen, vB;
       // Ein Strich: der Kopf fliegt von A nach B (p 0..1), dahinter ein heißer Schweif; danach bleibt eine feine,
       // verblassende Spur (Nachglühen ~3 h Datenzeit). Breite in Bildschirm-Pixeln, unabhängig vom Zoom.
       void main(){
@@ -321,20 +325,24 @@ function baueGeometrie() {
         c.xy += (nn * aEcke.x * b + d * (aEcke.y * 2.0 - 1.0) * b * 0.6) / uAufl * 2.0 * c.w;
         gl_Position = c;
         vE = aEcke; vF = aFarbe; vH = aHell; vK = max(kopf, 0.001);
+        vB = b; vLen = L * kopf * 0.5 + 1.2 * b; // Strichlänge in Pixeln (L ist doppelt, da NDC-Spanne 2)
         vAkt = smoothstep(0.0, 0.05, p) * (1.0 - smoothstep(1.0, 1.7, p));
         float g = clamp((p - 1.0) / uGlut, 0.0, 1.0);
         vGl = smoothstep(0.3, 1.0, p) * (1.0 - g) * (1.0 - g);
         vS = auswahl();
       }`,
-    fragmentShader: `varying vec2 vE; varying vec3 vF; varying float vH, vK, vAkt, vGl, vS;
+    fragmentShader: `varying vec2 vE; varying vec3 vF; varying float vH, vK, vAkt, vGl, vS, vLen, vB;
       void main(){
-        float q = vE.x;
         float hinter = (1.0 - vE.y) * vK;                  // Abstand hinter dem Kopf, in Spurlängen
         float heiss = exp(-hinter / 0.2);
+        // Tropfenform statt stumpfem Klotz: runde Kappe vorn, Schweif wird nach hinten schmaler
+        float pxV = (1.0 - vE.y) * vLen, vorn = max(0.6 * vB - pxV, 0.0) / vB;
+        float q = sqrt(vE.x * vE.x / (mix(0.4, 1.0, heiss) * mix(0.4, 1.0, heiss)) + vorn * vorn * 9.0);
         float glow = exp(-q * q * 6.0), kern = exp(-q * q * 46.0), fein = exp(-q * q * 28.0);
-        vec3 aktiv = (vF * glow * 0.9 + vec3(1.0, 0.98, 0.94) * kern * heiss) * heiss * vAkt * (0.4 + 0.8 * vH);
+        vec3 aktiv = (vF * glow * 1.0 + mix(vF, vec3(1.0), 0.35) * kern * heiss * 0.6) * heiss * vAkt * (0.55 + 0.7 * vH);
         vec3 spur = vF * fein * smoothstep(0.0, 0.5, vE.y) * vGl * (0.16 + 0.16 * vH);
         vec3 f = (aktiv + spur) * vS;
+        float m = max(f.r, max(f.g, f.b)); f *= m > 0.95 ? 0.95 / m : 1.0; // farbtreu kappen: nie über den hellsten Kanal hinaus zu Weiß
         gl_FragColor = vec4(f, 1.0);
       }`
   }));
@@ -344,6 +352,8 @@ function baueGeometrie() {
   pg.setAttribute('position', new THREE.BufferAttribute(pB.slice(), 3));
   for (const [n2, a, s] of [['aA', pA, 3], ['aB', pB, 3], ['aT', pT, 1], ['aHell', pH, 1], ['aFarbe', pF, 3], ['aCode', pC, 1], ['aI', pI, 1]])
     pg.setAttribute(n2, new THREE.BufferAttribute(a, s));
+  // Köpfe = weicher Lichthof: ADDIERT (das Glühen darf sich in dichten Gruppen sammeln), aber schwach und farbig —
+  // die Striche darunter mischen per MAX und behalten so ihre Tempo-Farbe
   const koepfe = new THREE.Points(pg, new THREE.ShaderMaterial({
     uniforms: uni, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     vertexShader: kopfzeilen + `varying float vA; varying vec3 vF; varying float vK;
@@ -356,7 +366,7 @@ function baueGeometrie() {
           float blitz = smoothstep(0.0, 0.12, p) * (1.0 - smoothstep(0.8, 1.25, p));
           float feuer = aHell > 0.85 ? exp(-pow((p - 0.82) / 0.12, 2.0)) * 1.8 : 0.0; // Feuerkugel: Aufblitzen kurz vor dem Ende
           gl_PointSize = (4.0 + 9.0 * aHell) * (1.0 + feuer) * uPx * (0.7 + 0.3 * uZoom);
-          vA = (0.45 * blitz + feuer) * s; vK = 1.0;
+          vA = (0.5 * blitz + feuer) * s; vK = 1.0;
         } else {
           float g = (p - 1.25) / (uGlut - 0.25);
           gl_PointSize = (2.4 + 2.2 * aHell) * uPx * (uWahl >= 0.0 && s > 1.0 ? 3.0 : 1.0);
@@ -367,7 +377,7 @@ function baueGeometrie() {
       void main(){
         float d = length(gl_PointCoord - 0.5) * 2.0;
         float glow = exp(-d * d * (vK > 0.5 ? 4.0 : 2.6)), kern = exp(-d * d * 30.0) * vK;
-        gl_FragColor = vec4(mix(vF, vec3(1.0), kern) * (glow + kern), vA * glow);
+        gl_FragColor = vec4(mix(vF, vec3(1.0), kern * 0.3) * (glow + 0.6 * kern) * vA * glow * 0.45, 1.0);
       }`
   }));
   koepfe.frustumCulled = false; erdSzene.add(koepfe);
@@ -1118,7 +1128,7 @@ function sonnBild(dt) {
   if (reist && (sb.besuch || !rs.Ep)) { for (const el of schilder.children) el.style.display = 'none'; return; } // Besuch: nur Untertitel
   if (reist) {
     // Reise: nur Korn, Erde, Mond beschriften (Planeten erst in der Übersicht)
-    setze(sb.staubSchild, p, -16, rs.altKm > 3000);
+    setze(sb.staubSchild, p, 18, rs.altKm > 3000);
     for (const o of sb.objs.schilder) {
       const istErde = o.el.textContent === 'Erde';
       setze(o.el, istErde ? rs.Ep : o.pos, 22, istErde && rs.dKE > 0.0015 && rs.dKE < 0.4);
@@ -1127,7 +1137,7 @@ function sonnBild(dt) {
     return;
   }
   sb.objs.mondSchild.style.display = 'none';
-  setze(sb.staubSchild, p, -16, verg > 1.2);
+  setze(sb.staubSchild, p, 18, verg > 1.2);
   const rang = o => o.el.classList.contains('komet') ? 0 : o.el.textContent === 'Erde' ? 1 : o.unten ? 2 : 3;
   for (const o of [...sb.objs.schilder].sort((a, b) => rang(a) - rang(b)))
     setze(o.el, o.pos, o.unten ? -22 : (o.versatz || 14), o.min === 0 || (o.min > R * 0.05 && o.min < R * 2.5));
@@ -1321,7 +1331,7 @@ function bild(jetztMs) {
       json('data/stroeme.json').then(s => { IAU = s.stroeme; }).catch(() => {})]);
     baueSchnuppen(); baueGeometrie(); baueZeitleiste(); baueStroeme();
     $('von').textContent = `von ${zahlDe(M.length)} Sternschnuppen`;
-    $('stand').textContent = `Stand der Daten: ${zeitDe(t1)} Uhr${daten.ersatz ? ' (Ersatzstand)' : ''}`;
+    $('stand').textContent = `Stand der Daten: ${zeitDe(t1)} Uhr${daten.ersatz ? ' (älterer Stand)' : ''}`;
     groesse(); setzeSpiel(spielt);
     // Start dort, wo am meisten los ist
     { const c = dichteste(M.filter(m => m.aT < 12).map(m => m.E)) || dichteste(M.map(m => m.E)); if (c) { blick.copy(c); folgeZiel.copy(c); } }
