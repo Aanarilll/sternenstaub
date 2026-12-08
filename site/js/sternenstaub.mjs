@@ -66,22 +66,44 @@ function leuchtTextur(stops) {
 
 // ---------- Erde ----------
 const sonne = new THREE.Vector3(1, 0, 0);
+// Scharfer Flicken (NASA Blue Marble + Black Marble, ≈1 km je Bildpunkt) um den Ort, den man gerade ansieht:
+// 3×3 Zellen à 9°, zusammengesetzt auf einer Leinwand. Fehlende Zellen bleiben durchsichtig → dort die 4k-Kugel.
+const leerTex = new THREE.DataTexture(new Uint8Array(4), 1, 1); leerTex.needsUpdate = true;
+const detail = { t: { value: leerTex }, n: { value: leerTex }, b: { value: new THREE.Vector3(0, 0, 1) }, mix: { value: 0 } };
 const erdeMat = new THREE.ShaderMaterial({
   uniforms: { tag: { value: tex('tag_' + K) }, nacht: { value: tex('nacht_' + K) }, wolken: { value: tex('wolken_2k', true) },
-    sonne: { value: sonne }, kam: { value: new THREE.Vector3() }, zeit: { value: 0 } },
+    sonne: { value: sonne }, kam: { value: new THREE.Vector3() }, zeit: { value: 0 },
+    detT: detail.t, detN: detail.n, detB: detail.b, detMix: detail.mix },
   vertexShader: `varying vec3 vN; varying vec2 vUv;
     void main(){ vN = normalize(position); vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
   fragmentShader: `uniform sampler2D tag; uniform sampler2D nacht; uniform sampler2D wolken; uniform vec3 sonne; uniform vec3 kam; uniform float zeit;
+    uniform sampler2D detT; uniform sampler2D detN; uniform vec3 detB; uniform float detMix;
     varying vec3 vN; varying vec2 vUv;
     void main(){
       vec3 n = normalize(vN);
       float s = dot(n, sonne);
-      vec3 tagF = texture2D(tag, vUv).rgb * (0.30 + 0.62 * smoothstep(-0.04, 0.5, s));
-      vec3 nachtF = texture2D(nacht, vUv).rgb * vec3(1.0, 0.80, 0.52) * 1.35 + vec3(0.012, 0.018, 0.05);
+      vec3 tagT = texture2D(tag, vUv).rgb, nachtT = texture2D(nacht, vUv).rgb;
+      float dm = 0.0;
+      if (detMix > 0.0) {
+        // detB = (Westrand in Grad, Nordrand in Grad, Kantenlänge in Grad)
+        float lon = vUv.x * 360.0 - 180.0, lat = vUv.y * 180.0 - 90.0;
+        vec2 p = vec2(mod(lon - detB.x + 720.0, 360.0), detB.y - lat) / detB.z;
+        if (p.x < 1.0 && p.y > 0.0 && p.y < 1.0) {
+          vec2 q = vec2(p.x, 1.0 - p.y);
+          vec4 dt = texture2D(detT, q);
+          dm = dt.a * detMix * smoothstep(0.0, 0.14, p.x) * smoothstep(1.0, 0.86, p.x) * smoothstep(0.0, 0.14, p.y) * smoothstep(1.0, 0.86, p.y);
+          // an die Grundkarte angeglichen (gemessen 08.12. über Mitteleuropa): Black Marble trägt einen bläulichen
+          // Mondlicht-Grund, den die Grundkarte nicht hat → abziehen; Blue Marble ist dort ~1,75× dunkler
+          vec3 dn = max(texture2D(detN, q).rgb - vec3(0.023, 0.039, 0.051), 0.0) * 1.3;
+          tagT = mix(tagT, min(dt.rgb * 1.75, 1.0), dm); nachtT = mix(nachtT, dn, dm);
+        }
+      }
+      vec3 tagF = tagT * (0.30 + 0.62 * smoothstep(-0.04, 0.5, s));
+      vec3 nachtF = nachtT * vec3(1.0, 0.80, 0.52) * 1.35 + vec3(0.012, 0.018, 0.05);
       float tag = smoothstep(-0.10, 0.08, s);
       vec3 f = mix(nachtF, tagF, tag);
       vec2 wUv = vUv + vec2(fract(zeit / 3000.0), 0.0);
-      float wc = smoothstep(0.2, 0.9, texture2D(wolken, wUv).r);
+      float wc = smoothstep(0.2, 0.9, texture2D(wolken, wUv).r) * (1.0 - 0.5 * dm); // grobe Wolken über scharfem Land dünner
       vec3 wTag = mix(vec3(1.0, 0.72, 0.55), vec3(0.96, 0.97, 1.0), smoothstep(0.02, 0.32, s)) * (0.25 + 0.7 * smoothstep(-0.06, 0.4, s));
       f = mix(f, mix(f * 0.5 + vec3(0.010, 0.014, 0.035), wTag, smoothstep(-0.12, 0.06, s)), wc * 0.78);
       float kern = exp(-pow((s + 0.004) / 0.016, 2.0)), hof = exp(-pow((s + 0.03) / 0.08, 2.0));
@@ -107,6 +129,48 @@ const luftMat = new THREE.ShaderMaterial({
   side: THREE.BackSide, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false
 });
 erdSzene.add(new THREE.Mesh(new THREE.SphereGeometry(1.085, 96, 64), luftMat));
+
+// ---------- Scharfe Erde: Flicken nachladen ----------
+// Nur dort, wo Kameras des Netzes stehen, liegen Zellen bereit (werkzeug/zellen.py + erdkacheln.py).
+const DET_PX = gross ? 1024 : 512; // je Zelle; am Handy halbe Auflösung (3×3 Zellen à 1024² wären ~100 MB Grafikspeicher)
+let detZellen = null, detKern = null, detSchluessel = '', detLaedt = false, detZiel = 0;
+fetch('textures/detail/index.json').then(r => r.ok ? r.json() : null)
+  .then(j => {
+    if (!j) return;
+    detZellen = new Set(j.zellen.map(([c, r]) => c + '_' + r));
+    // Mitte eines Flickens nur, wo alle 8 Nachbarn da sind — sonst hätte er eine harte Kante mitten im Bild
+    detKern = new Set(j.zellen.filter(([c, r]) => [-1, 0, 1].every(i => [-1, 0, 1].every(k => r + k < 0 || r + k > 19 || detZellen.has(((c + i + 40) % 40) + '_' + (r + k))))).map(([c, r]) => c + '_' + r));
+  }).catch(() => {});
+const ladeBild = src => new Promise(ok => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = src; });
+const latLon = v => { const l = v.length(); return [Math.asin(v.y / l) / Math.PI * 180, Math.atan2(-v.z, v.x) / Math.PI * 180]; };
+async function ladeDetail(lat, lon) {
+  if (!detZellen || detLaedt || !Number.isFinite(lat) || !Number.isFinite(lon)) return;
+  const c = ((Math.floor((lon + 180) / 9) % 40) + 40) % 40, r = Math.min(19, Math.max(0, Math.floor((90 - lat) / 9)));
+  const r0 = Math.min(17, Math.max(0, r - 1)); // drei Zeilen, nie über einen Pol hinaus
+  const schl = c + '_' + r0;
+  if (schl === detSchluessel || !detKern.has(c + '_' + r)) return; // schon da, oder hier gibt es keine: alter Flicken bleibt
+  detLaedt = true;
+  try {
+    const N = DET_PX * 3, leinwand = () => { const l = document.createElement('canvas'); l.width = l.height = N; return l; };
+    const lt = leinwand(), ln = leinwand(), gt = lt.getContext('2d'), gn = ln.getContext('2d');
+    const auftraege = [];
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+      const id = ((c - 1 + i + 40) % 40) + '_' + (r0 + j);
+      if (!detZellen.has(id)) continue;
+      auftraege.push(Promise.all([ladeBild(`textures/detail/t_${id}.webp`), ladeBild(`textures/detail/n_${id}.webp`)]).then(([a, b]) => {
+        if (a && b) { gt.drawImage(a, i * DET_PX, j * DET_PX, DET_PX, DET_PX); gn.drawImage(b, i * DET_PX, j * DET_PX, DET_PX, DET_PX); }
+      }));
+    }
+    await Promise.all(auftraege);
+    const neu = l => { const t = new THREE.CanvasTexture(l); t.anisotropy = ANISO; return t; };
+    const alt = [detail.t.value, detail.n.value];
+    detail.mix.value = 0; detZiel = 1;
+    detail.t.value = neu(lt); detail.n.value = neu(ln);
+    detail.b.value.set(((c - 1 + 40) % 40) * 9 - 180, 90 - r0 * 9, 27);
+    for (const t of alt) if (t !== leerTex) t.dispose();
+    detSchluessel = schl;
+  } finally { detLaedt = false; }
+}
 
 // Sterne (fester Zufall) — für beide Szenen
 function sterne(radius, n, saat) {
@@ -515,14 +579,91 @@ const sonnTex = leuchtTextur([[0, 'rgba(255,255,255,1)'], [0.06, 'rgba(255,246,2
 const punktTex = leuchtTextur([[0, 'rgba(255,255,255,1)'], [0.18, 'rgba(255,255,255,.9)'], [0.45, 'rgba(255,255,255,.18)'], [1, 'rgba(255,255,255,0)']]);
 const sonneSp = new THREE.Sprite(new THREE.SpriteMaterial({ map: sonnTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
 sonnSzene.add(sonneSp);
-const kometTex = (() => {
-  const c = document.createElement('canvas'); c.width = 64; c.height = 256; const g = c.getContext('2d');
-  const v = g.createLinearGradient(0, 40, 0, 256); v.addColorStop(0, 'rgba(160,255,230,.85)'); v.addColorStop(1, 'rgba(120,220,255,0)');
-  g.fillStyle = v; g.beginPath(); g.moveTo(32 - 9, 40); g.quadraticCurveTo(32, 250, 32, 256); g.quadraticCurveTo(32, 250, 32 + 9, 40); g.fill();
-  const k = g.createRadialGradient(32, 36, 0, 32, 36, 30); k.addColorStop(0, 'rgba(255,255,255,1)'); k.addColorStop(0.25, 'rgba(190,255,236,.8)'); k.addColorStop(1, 'rgba(140,240,220,0)');
-  g.fillStyle = k; g.fillRect(0, 0, 64, 72);
-  const t = new THREE.CanvasTexture(c); return t;
-})();
+// ---------- Komet als 3D-Körper: Kern, Koma, gekrümmter Staubschweif, gerader Ionenschweif ----------
+// Aktivität und Schweiflänge grob nach Sonnenabstand r (geschätzt, keine Messung): jenseits von ~3 AE ist ein Komet
+// ein dunkler, gefrorener Brocken ohne Schweif. Schweife in echter Größenordnung (Zehntel AE), Kern und Koma viel zu groß.
+// Asteroiden (Phaethon, 2003 EH1) bekommen keinen Ionenschweif; Phaethon zeigt nahe der Sonne nur einen schwachen Staubschweif.
+const komaTex = leuchtTextur([[0, 'rgba(255,255,255,1)'], [0.08, 'rgba(225,255,245,.95)'], [0.25, 'rgba(150,240,215,.38)'], [0.55, 'rgba(90,200,190,.08)'], [1, 'rgba(60,160,170,0)']]);
+function kometAktiv(r, art) {
+  if (art !== 'Komet') return r < 0.4 ? 0.22 * (1 - r / 0.4) : 0; // Phaethon: nur ganz nahe der Sonne ein Hauch
+  const u = Math.min(1, Math.max(0, (3 - r) / 2.5)); return u * u;
+}
+function baueKomet(k) {
+  const g = new THREE.Group(); g.userData.komet = true;
+  const zufall = (() => { let z = 4711; return () => (z = z * 16807 % 2147483647) / 2147483647; })();
+  const gauss = () => Math.sqrt(-2 * Math.log(zufall() + 1e-9)) * Math.cos(2 * Math.PI * zufall());
+  const teilchen = (n, art) => {
+    const a = new Float32Array(n * 4);
+    for (let i = 0; i < n; i++) a.set([zufall(), gauss(), gauss(), zufall()], i * 4);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3)); // Lage entsteht im Shader
+    geo.setAttribute('aS', new THREE.BufferAttribute(a, 4));
+    const p = new THREE.Points(geo, new THREE.ShaderMaterial({
+      uniforms: { uAnti: { value: new THREE.Vector3(1, 0, 0) }, uRueck: { value: new THREE.Vector3(0, 0, 1) }, uL: { value: 0 },
+        uZeit: { value: 0 }, uPx: { value: PX }, uStark: { value: 0 }, uPxL: { value: 100 } },
+      vertexShader: `attribute vec4 aS; uniform vec3 uAnti, uRueck; uniform float uL, uZeit, uPx, uStark, uPxL; varying float vA; varying float vT;
+        void main(){
+          // aS = (Platz längs, quer 1, quer 2, Tempo); jedes Teilchen wandert vom Kern hinaus und beginnt dann von vorn
+          float t = fract(aS.x + uZeit * ${art === 'ion' ? '0.07' : '0.025'} * (0.6 + aS.w));
+          vec3 n = normalize(cross(uAnti, uRueck));
+          vec3 P;
+          ${art === 'ion'
+            ? `P = uAnti * uL * t + (uRueck * aS.y + n * aS.z) * uL * 0.010 * (0.25 + 1.6 * t) + uRueck * uL * 0.018 * sin(t * 9.0 + uZeit * 0.8 + aS.w * 6.0) * t;
+               vA = pow(1.0 - t, 1.3) * smoothstep(0.0, 0.03, t);`
+            : `P = uAnti * uL * t + uRueck * uL * (0.42 * t * t + 0.10 * t * aS.y) + n * uL * 0.035 * t * aS.z;
+               vA = pow(1.0 - t, 1.1) * smoothstep(0.0, 0.02, t);`}
+          vT = t;
+          vA *= uStark;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(P, 1.0);
+          // Punktgröße wächst mit der Bildschirmlänge des Schweifs, damit er nah wie fern ein Schleier bleibt
+          // große, schwache Punkte: zusammen ein weicher Schleier statt Körner; Helligkeit ∝ 1/Fläche bleibt gleich
+          float sz = clamp(uPxL / 45.0, 1.6, 26.0) * (0.55 + 0.9 * (1.0 - t));
+          gl_PointSize = sz * uPx;
+          vA *= min(1.0, 7.0 / (sz * sz));
+          if (uStark < 0.003) gl_PointSize = 0.0;
+        }`,
+      fragmentShader: `varying float vA; varying float vT;
+        void main(){ float d = length(gl_PointCoord - 0.5) * 2.0; float w = exp(-d * d * 2.2) * (1.0 - smoothstep(0.85, 1.0, d));
+          vec3 c = ${art === 'ion' ? 'mix(vec3(0.55, 0.78, 1.0), vec3(0.30, 0.48, 1.0), vT)' : 'mix(vec3(1.0, 0.96, 0.86), vec3(1.0, 0.80, 0.55), vT)'};
+          gl_FragColor = vec4(c * w * vA * ${art === 'ion' ? '1.1' : '0.9'}, 1.0); }`,
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    p.frustumCulled = false; return p;
+  };
+  const staub = teilchen(gross ? 5000 : 2600, 'staub'), ion = teilchen(gross ? 3000 : 1600, 'ion');
+  const koma = new THREE.Sprite(new THREE.SpriteMaterial({ map: komaTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, color: 0xffffff }));
+  const kern = new THREE.Sprite(new THREE.SpriteMaterial({ map: punktTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, color: 0xfff6e8 }));
+  g.add(staub, ion, koma, kern);
+  const zustand = { r: 0, stark: 0, Li: 0, Ld: 0 };
+  // Stellt den Kometen zur Zeit t an seinen Ort; Schweif von der Sonne weg, Staub bleibt hinter der Bewegung zurück
+  g.userData.stelle = t => {
+    const o = B.koerperOrt(k, t), o2 = B.koerperOrt(k, t + 86400000);
+    if (!o || !o2) return null;
+    g.position.set(...o);
+    const r = g.position.length(), anti = g.position.clone().normalize();
+    const v = new THREE.Vector3(...o2).sub(g.position), rueck = v.clone().negate().addScaledVector(anti, v.dot(anti)).normalize();
+    const stark = kometAktiv(r, k.art);
+    const Li = k.art === 'Komet' ? 0.28 * Math.min(1.6, 1 / (r * r)) * stark : 0;
+    const Ld = 0.13 * Math.min(2.2, 1 / r ** 1.5) * Math.sqrt(stark);
+    for (const [pt, L, s] of [[staub, Ld, Math.sqrt(stark) * (k.art === 'Komet' ? 1 : 0.6)], [ion, Li, stark]]) {
+      const u = pt.material.uniforms; u.uAnti.value.copy(anti); u.uRueck.value.copy(rueck); u.uL.value = L; u.uStark.value = L > 0 ? s : 0;
+    }
+    Object.assign(zustand, { r, stark, Li, Ld, anti, rueck, n: new THREE.Vector3().crossVectors(anti, rueck).normalize() });
+    return zustand;
+  };
+  // je Bild: Größen in Bildschirm-Pixeln halten, Teilchen wandern lassen
+  g.userData.bild = (zeit, kam) => {
+    const d = Math.max(1e-6, g.position.distanceTo(kam.position)), px = perPx(d);
+    const s = zustand.stark;
+    koma.scale.setScalar(px * (k.art === 'Komet' ? 18 + 70 * Math.sqrt(s) : 10)); koma.material.opacity = k.art === 'Komet' ? 0.35 + 0.65 * Math.sqrt(s) : 0.25;
+    koma.material.color.setRGB(k.art === 'Komet' ? 1 : 0.85, 1, k.art === 'Komet' ? 1 : 0.85);
+    kern.scale.setScalar(px * 7);
+    for (const [pt, L] of [[staub, zustand.Ld], [ion, zustand.Li]]) {
+      const u = pt.material.uniforms; u.uZeit.value = zeit; u.uPxL.value = L / px;
+    }
+  };
+  g.userData.zustand = zustand;
+  return g;
+}
 
 // ---------- Reise: echte Erde + Mond im Sonnensystem, in wahrer Größe (nur nahe dran zu sehen) ----------
 // Gleiche Texturen und Shader wie die große Erdkugel (keine zweite Kopie im Grafikspeicher); eigene Sonne/Kamera.
@@ -530,7 +671,8 @@ const D2R = Math.PI / 180;
 const erdeS = new THREE.Group();
 const erdeKoerper = new THREE.Mesh(new THREE.SphereGeometry(1, 96, 64), new THREE.ShaderMaterial({
   uniforms: { tag: erdeMat.uniforms.tag, nacht: erdeMat.uniforms.nacht, wolken: erdeMat.uniforms.wolken, zeit: erdeMat.uniforms.zeit,
-    sonne: { value: new THREE.Vector3(1, 0, 0) }, kam: { value: new THREE.Vector3() } },
+    sonne: { value: new THREE.Vector3(1, 0, 0) }, kam: { value: new THREE.Vector3() },
+    detT: detail.t, detN: detail.n, detB: detail.b, detMix: detail.mix },
   vertexShader: erdeMat.vertexShader, fragmentShader: erdeMat.fragmentShader }));
 erdeKoerper.add(new THREE.Mesh(new THREE.SphereGeometry(1.085, 96, 64), new THREE.ShaderMaterial({
   uniforms: { sonne: erdeKoerper.material.uniforms.sonne }, vertexShader: luftMat.vertexShader, fragmentShader: luftMat.fragmentShader,
@@ -621,11 +763,11 @@ function baueSonnensystem(m) {
   if (k && [k.e, k.i, k.peri, k.node, k.q].every(Number.isFinite)) {
     sonnGruppe.add(bahnLinie(k, 0x8ff0d8, 0.42, -179.5, 179.5, 1024));
     kometQ = k.a ? k.a * (1 + k.e) : 0;
-    const ort = B.koerperOrt(k, t);
-    if (ort) {
-      const ks = new THREE.Sprite(new THREE.SpriteMaterial({ map: kometTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, color: 0xffffff }));
-      ks.center.set(0.5, 1 - 36 / 256); ks.position.set(...ort); ks.userData.komet = true; sonnGruppe.add(ks); objs.komet = ks;
-      objs.schilder.push({ el: schild(`${k.name} · Ort an diesem Tag`, 'komet'), pos: ks.position, min: 0, versatz: 18 });
+    const ks = baueKomet(k);
+    if (ks.userData.stelle(t)) {
+      sonnGruppe.add(ks); objs.komet = ks; objs.kometK = k;
+      objs.kometSchild = schild(`${k.name} · Ort an diesem Tag`, 'komet');
+      objs.schilder.push({ el: objs.kometSchild, pos: ks.position, min: 0, versatz: 18 });
     }
   }
   const M0 = !offen && gueltig ? B.mAusNu(bahn.e, nuT) : 0;
@@ -679,12 +821,20 @@ function setzeText(id, text) { const el = $(id); if (el.textContent !== text) el
 function starteReise() {
   const r = sb.reise; r.start = performance.now(); r.fertig = false; r.off = null; r.nr = (r.nr || 0) + 1;
   sb.spurFill = 0; sb.offMixAb = 0; sb.erdeGleit = null; sb.Mstart = null; sb.offenAmEnde = false;
+  sb.besuch = null; sb.besuchSofort = false;
+  if (sb.objs.komet) { // Komet zurück an seinen Ort an diesem Tag
+    sb.objs.komet.userData.stelle(sb.m.t);
+    sb.objs.kometSchild.textContent = `${sb.objs.kometK.name} · Ort an diesem Tag`; sb.objs.kometSchild._w = 0;
+  }
   $('karte').classList.remove('da'); $('karte').inert = true;
   setzeText('r1', ''); setzeText('r2', ''); $('reise').classList.add('da'); $('ueber').style.visibility = '';
 }
 function ueberspringen() {
   if (!reiseLaeuft()) return;
-  sogBlitz(); sb.reise.start = performance.now() - (sb.reise.sEnde + HALTEN) * 1000 - 50;
+  sogBlitz();
+  if (sb.besuch) { sb.besuch.ab = performance.now() - (B_AN + B_ZR + B_HALT) * 1000 - 50; return; }
+  sb.besuchSofort = !!sb.objs.komet; // Überspringen heißt: gleich ans Ende, auch am Kometen vorbei
+  sb.reise.start = performance.now() - (sb.reise.sEnde + HALTEN) * 1000 - 50;
 }
 $('ueber').addEventListener('click', ueberspringen);
 $('nochmal').addEventListener('click', () => { if (sb && sb.reise && !reiseLaeuft()) { sogBlitz(); starteReise(); } });
@@ -758,8 +908,65 @@ function reiseSchritt(dt, jetzt) {
     else { setzeText('r1', 'Rückwärts auf seiner Bahn'); setzeText('r2', `${dauerText(tauS)} zurück`); }
   } else { setzeText('r1', r.ende); setzeText('r2', `${dauerText(tauS)} zurück`); }
 
-  if (s > r.sEnde + HALTEN) uebergabe(L);
+  if (s > r.sEnde + HALTEN) { if (sb.objs.komet) besuchStart(L, G); else uebergabe(L); }
   return { p: G, L, Ep, mo, dKE, altKm };
+}
+
+// ---------- Besuch beim Mutterkörper: hinfliegen, dann Zeitraffer bis zu seiner nächsten Sonnennähe ----------
+const B_AN = 3.4, B_ZR = 7.5, B_HALT = 2.6; // Sekunden: Anflug, Zeitraffer, Stehen
+const jahrMonat = ms => new Date(ms).toLocaleDateString('de-DE', { month: 'long', year: 'numeric' });
+function naechstePerihel(k, t) {
+  const P = 365.25 * k.a ** 1.5, jd = t / 86400000 + 2440587.5;
+  const tp = k.tp + Math.ceil((jd - k.tp) / P) * P;
+  return (tp - 2440587.5) * 86400000;
+}
+function besuchStart(L, G) {
+  const k = sb.objs.kometK;
+  const t0 = sb.m.t, tP = naechstePerihel(k, t0);
+  // Zeitraffer-Uhr: gleichmäßig im Logarithmus des Sonnenabstands (plus etwas Zeit), sonst rast der Komet nach Kepler
+  // die letzten Wochen vor der Sonnennähe in einem einzigen Bild herunter
+  const N = 600, uhr = [0]; let rAlt = null;
+  for (let j = 0; j <= N; j++) {
+    const o = B.koerperOrt(k, t0 + (tP - t0) * j / N), r = o ? Math.hypot(...o) : 1;
+    if (j) uhr.push(uhr[j - 1] + Math.abs(Math.log(r / rAlt)) + 0.25 / N); rAlt = r;
+  }
+  const ges = uhr[N] || 1;
+  const zeitBei = u => { const z = u * ges; let j = 1; while (j < N && uhr[j] < z) j++;
+    const f = (z - uhr[j - 1]) / Math.max(1e-12, uhr[j] - uhr[j - 1]); return t0 + (tP - t0) * (j - 1 + Math.min(1, Math.max(0, f))) / N; };
+  sb.besuch = { ab: performance.now(), P0: kamS.position.clone(), L0: L.clone(), G: G.clone(), t0, tP, zeitBei, d: 0 };
+  if (sb.besuchSofort) { sb.besuch.ab -= (B_AN + B_ZR + B_HALT) * 1000 + 50; sb.besuchSofort = false; }
+  erdeS.visible = mondS.visible = mondSp.visible = glutSp.visible = false;
+  for (const o of sonnGruppe.children) { if (o.isLine && o !== sb.spur) o.material.opacity = o.userData.basis; else if (o.isSprite) o.material.opacity = 1; }
+  for (const el of schilder.children) el.style.display = 'none';
+}
+function besuchSchritt(dt, jetzt) {
+  const BS = sb.besuch, b = (jetzt - BS.ab) / 1000, k = sb.objs.kometK, ko = sb.objs.komet;
+  const tK = BS.zeitBei(glatt(B_AN, B_AN + B_ZR, b));
+  const z = ko.userData.stelle(tK);
+  // Blick fast senkrecht auf die Ebene der Schweife (dort sieht man die Krümmung des Staubschweifs), Schweif mittig
+  const Lmax = Math.max(z.Li, z.Ld), dZiel = Math.max(0.01, 2.3 * Lmax);
+  BS.d = BS.d ? BS.d + (dZiel - BS.d) * (1 - Math.exp(-dt * 1.6)) : dZiel;
+  const ziel = ko.position.clone().addScaledVector(z.anti, Math.min(Lmax, BS.d) * 0.38);
+  const kamZiel = ziel.clone().addScaledVector(z.n, BS.d * 0.86).addScaledVector(z.anti, -BS.d * 0.22).addScaledVector(z.rueck, -BS.d * 0.3);
+  const e = glatt(0, B_AN, b);
+  // Anflug: über große Strecken gleichmäßig im Logarithmus des Abstands, sonst rast die Kamera am Anfang davon
+  const weg = BS.P0.distanceTo(kamZiel), w = weg > 0.05 ? (Math.exp(e * Math.log(1 + weg / 0.05)) - 1) / (weg / 0.05) : e;
+  kamS.position.lerpVectors(BS.P0, kamZiel, b < B_AN ? w : 1);
+  kamS.up.copy(Y_ACHSE); kamS.lookAt(BS.L0.clone().lerp(ziel, glatt(0, B_AN * 0.55, b)));
+  const dk = kamS.position.distanceTo(ko.position);
+  kamS.near = Math.max(1e-7, dk * 0.002); kamS.far = 1e4; sAbstand = Math.min(dk, 3);
+  const rT = zahlDe(z.r, z.r < 10 ? 2 : 0) + ' AE von der Sonne';
+  const ohne = z.stark < 0.003 ? /* gleiche Schwelle wie im Shader: ab da ist nichts zu sehen */ (k.art === 'Komet' ? ' · gefroren, ohne Schweif' : ' · ein Asteroid, ohne Schweif') : '';
+  if (b < B_AN) { setzeText('r1', `Zu ${k.name}`); setzeText('r2', `an diesem Tag ${rT}${ohne}`); }
+  else if (b < B_AN + B_ZR) { setzeText('r1', `${k.name} im Zeitraffer bis zur Sonnennähe`); setzeText('r2', `${jahrMonat(tK)} · ${rT}${ohne}`); }
+  else { setzeText('r1', z.stark > 0.03 ? `Sonnennähe ${jahrMonat(BS.tP)}: so zieht ${k.art === 'Komet' ? 'er' : 'er'} seine Spur` : `Sonnennähe ${jahrMonat(BS.tP)}`);
+    setzeText('r2', `${rT}${z.stark > 0.03 ? ' · Schweif nach Sonnenabstand geschätzt' : ohne}`); }
+  if (b > B_AN + B_ZR + B_HALT) {
+    const el = sb.objs.kometSchild; el.textContent = `${k.name} · Sonnennähe ${jahrMonat(BS.tP)}`;
+    el.style.display = ''; el._w = el.offsetWidth;
+    sb.besuch = null; uebergabe(ziel);
+  }
+  return { p: BS.G };
 }
 
 // Ende der Reise: Kamera geht nahtlos in die Übersicht über (gleiche Lage, dann gleitet sie hinaus)
@@ -804,7 +1011,7 @@ function sonnBild(dt) {
   erdeMat.uniforms.zeit.value = zeitE;
   const reist = reiseLaeuft();
   let p, rs = null;
-  if (reist) { rs = reiseSchritt(dt, jetzt); p = rs.p; }
+  if (reist) { rs = sb.besuch ? besuchSchritt(dt, jetzt) : reiseSchritt(dt, jetzt); p = rs.p; }
   else {
     sb.lauf = sb.offenAmEnde ? sb.T : Math.max(0, (jetzt - sb.laufAb) / 1000) * (leise ? 0 : 1);
     // Kamera: erst an der Erde, dann hinaus; nach ~7 s ggf. weiter, damit die Kometenbahn ganz ins Bild passt
@@ -839,13 +1046,8 @@ function sonnBild(dt) {
   sb.spur.position.copy(p);
   for (let k = 0; k < sb.spurN; k++) { const a = (1 - k / sb.spurN) ** 1.6; sb.spurFarbe.set([1.0 * a, 0.82 * a, 0.55 * a], k * 3); }
   sb.spurG.attributes.position.needsUpdate = true; sb.spurG.attributes.color.needsUpdate = true;
-  // Komet: Schweif zeigt von der Sonne weg
-  const ko = sb.objs.komet;
-  if (ko) {
-    const a = bildschirm(ko.position, kamS), s0 = bildschirm(new THREE.Vector3(), kamS);
-    ko.material.rotation = Math.atan2(-(a.y - s0.y), a.x - s0.x) + Math.PI / 2 + Math.PI;
-    const px = perPx(ko.position.distanceTo(kamS.position)); ko.scale.set(px * 26, px * 104, 1);
-  }
+  // Komet: Teilchen wandern, Kern/Koma in Bildschirmgröße
+  if (sb.objs.komet) sb.objs.komet.userData.bild(zeitE, kamS);
   // Schilder: nach Wichtigkeit setzen (Staubkorn, Komet, Erde, Sonne, Rest); wer ein schon gesetztes Schild
   // oder die Karte überdecken würde, bleibt aus. Am Bildrand wird das Schild nach innen geschoben.
   const R = sAbstand;
@@ -866,6 +1068,7 @@ function sonnBild(dt) {
     }
     el.style.display = an ? '' : 'none';
   };
+  if (reist && (sb.besuch || !rs.Ep)) { for (const el of schilder.children) el.style.display = 'none'; return; } // Besuch: nur Untertitel
   if (reist) {
     // Reise: nur Korn, Erde, Mond beschriften (Planeten erst in der Übersicht)
     setze(sb.staubSchild, p, -16, rs.altKm > 3000);
@@ -892,6 +1095,7 @@ function oeffneBahn(k) {
   wechselt = true; spielteVorher = angehaltenVonMir || spielt; angehaltenVonMir = false; hinZiel = null;
   schliesseWahl();
   const m = M[k]; wahlK = k; uni.uWahl.value = k;
+  ladeDetail(m.roh[m.I.latE], m.roh[m.I.lonE]); // scharfe Erde für den Sturz und den Anfang der Reise
   setzeSpiel(false); $('tipp').classList.add('weg');
   baueSonnensystem(m); fuelleKarte(m);
   vorSturz = { blick: blick.clone(), zoom, zoomZiel, uT };
@@ -1002,6 +1206,8 @@ function fuelleKarte(m) {
   $('kKlein').textContent = ['Bahn gemessen vom Global Meteor Network', 'Planeten aus Bahnelementen nach Standish (JPL)',
     ...(k ? [`${k.art === 'Komet' ? 'Kometenbahn' : 'Bahn des Mutterkörpers'}: JPL Small-Body Database`] : [])].join(' · ') +
     '. Bahnen und Abstände maßstäblich, die Punkte viel zu groß. Der Lichtpunkt läuft mit Keplers Tempo: nahe der Sonne schnell, draußen langsam.' +
+    (k ? ` Schweif von ${k.name}: Länge und Helligkeit grob nach dem Sonnenabstand geschätzt, Kern und Koma viel zu groß.` +
+      (sb && sb.reise ? ' Am Ende der Reise läuft er im Zeitraffer bis zu seiner nächsten Sonnennähe (ungestörte Bahn).' : '') : '') +
     (sb && sb.reise ? ' Die Reise zurück folgt der ungestörten Bahn um die Sonne (ohne die Anziehung von Erde und Planeten); Erde und Mond stehen jeweils an ihrem Ort von damals, in wahrer Größe.' : '');
 }
 
@@ -1026,7 +1232,10 @@ function folgen() {
 }
 function bild(jetztMs) {
   const dt = Math.min(0.1, (jetztMs - letzte) / 1000); letzte = jetztMs; zeitE += dt;
+  detail.mix.value += (detZiel - detail.mix.value) * (1 - Math.exp(-dt * 3)); // neuer Flicken blendet weich ein
   if (ansicht === 'erde') {
+    // nah herangeholt: scharfe Karte für die Bildmitte nachladen
+    if (zoom > 2 && !sturz && (bild.det = (bild.det || 0) + dt) > 0.6) { bild.det = 0; ladeDetail(...latLon(blick)); }
     if (spielt && !scrubbt && !sturz) { uT += dt; if (uT > LOOP + 3) uT = 0; }
     if (sturz) sturzSchritt(jetztMs);
     uni.uT.value = uT; uni.uZoom.value = zoom;
