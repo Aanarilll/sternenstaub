@@ -352,12 +352,13 @@ canvas.addEventListener('pointermove', e => {
 const loslassen = e => {
   finger.delete(e.pointerId); if (finger.size < 2) spreiz0 = 0;
   if (!finger.size) canvas.classList.remove('zieht');
-  const tipp = druck && e.type === 'pointerup' && druck.weg < 10 && performance.now() - druck.t < 600;
+  const tipp = druck && e.type === 'pointerup' && druck.weg < 10 && performance.now() - druck.t < 600 && !klickVerwerfen;
+  klickVerwerfen = false;
   if (tipp && ansicht === 'erde' && !wechselt) {
     // Maus: genau die Schnuppe, die gerade aufleuchtet (was man sieht, bekommt man); Finger: tippe()
     if (e.pointerType === 'mouse' && uni.uHover.value >= 0) oeffneBahn(uni.uHover.value); else tippe(e.clientX, e.clientY);
   } else if (tipp && ansicht === 'sonne' && reiseLaeuft()) ueberspringen();
-  else if (tipp && ansicht === 'sonne' && sb && sb.reise && sb.reise.fertig && !$('karte').classList.contains('da')) zeigeKarte();
+  else if (tipp && ansicht === 'sonne' && !wechselt && sb && sb.reise && sb.reise.fertig && !$('karte').classList.contains('da')) zeigeKarte();
   druck = null;
 };
 canvas.addEventListener('pointerup', loslassen); canvas.addEventListener('pointercancel', loslassen);
@@ -430,7 +431,8 @@ function zeigeWahl(liste, x, y) {
   knoepfe[0].focus({ preventScroll: true });
 }
 function schliesseWahl() { $('wahl').classList.remove('da'); setzeHover(-1); }
-addEventListener('pointerdown', e => { if (!$('wahl').contains(e.target)) $('wahl').classList.remove('da'); }, true);
+let klickVerwerfen = false; // der Klick, mit dem man die Liste schließt, wählt nichts aus (Prüffund 08.12.)
+addEventListener('pointerdown', e => { if ($('wahl').classList.contains('da') && !$('wahl').contains(e.target)) { schliesseWahl(); klickVerwerfen = true; } }, true);
 // Maus über der Kugel: die Schnuppe unter dem Zeiger leuchtet auf, daneben steht, was sie ist
 function setzeHover(k) {
   uni.uHover.value = k; canvas.classList.toggle('zeigt', k >= 0);
@@ -572,9 +574,10 @@ function baueSonnensystem(m) {
   const z = m.roh, I = m.I, g = n => z[I[n]];
   const t = m.t;
   const bahn = { a: g('a'), e: g('e'), i: g('i'), peri: g('peri'), node: g('node'), q: g('q') };
+  if (bahn.e < 1 && !(bahn.a > 0) && bahn.q > 0) bahn.a = bahn.q / (1 - bahn.e);
   const erde = B.erdeOrt(t);
   const gueltig = [bahn.e, bahn.i, bahn.peri, bahn.node, bahn.q].every(Number.isFinite);
-  const offen = !(bahn.e < 1) || !(bahn.a > 0);
+  const offen = !(bahn.e < 1);
   const objs = { schilder: [] };
 
   // Planeten
@@ -642,11 +645,14 @@ function baueSonnensystem(m) {
     // Die gemessene Bahn verfehlt den Erdmittelpunkt um einige 10.000 km (Messgenauigkeit). Nahe der Erde wird das
     // Korn deshalb an den echten Glühort angeheftet; der Versatz klingt in einem halben Tag ab (dann ist es Millionen km weit).
     const delta = Z.clone().sub(new THREE.Vector3(...f.ort(0)));
+    // Abklingen nach geflogener Strecke s (nicht nach Zeit), quadratisch: Abweichung ≈ |δ|·(s/D)², nahe der Erde winzig —
+    // so zieht der Versatz flach fliegende Körner nicht in die Erde (Prüffund 08.12., 8 von 1.702)
+    const vgKm = Math.max(5, g('vg') || 30), D = 30 * delta.length() * B.AE_KM;
     let ende = 'Woher es kam, weiß niemand.';
     if (k) ende = `Seine Bahn liegt auf der von ${k.name}. Von dort stammt der Staub. Wann er sich löste, weiß niemand.`;
     else if (!f.offen) ende = 'Der sonnenfernste Punkt seiner Bahn. Woher es kam, weiß niemand.';
     sb.reise = { f, tauEnde: f.ende, sEnde: reiseS(f.ende * 86400), start: null, fertig: false, off: null, ende,
-      korn: tau => new THREE.Vector3(...f.ort(tau)).addScaledVector(delta, Math.exp(-tau / 0.5)) };
+      korn: tau => new THREE.Vector3(...f.ort(tau)).addScaledVector(delta, Math.exp(-(((tau * 86400 * vgKm) / D) ** 2))) };
   }
   $('nochmal').hidden = !sb.reise;
 }
@@ -671,7 +677,7 @@ const reiseLaeuft = () => !!(sb && sb.reise && sb.reise.start !== null && !sb.re
 function setzeText(id, text) { const el = $(id); if (el.textContent !== text) el.textContent = text; }
 
 function starteReise() {
-  const r = sb.reise; r.start = performance.now(); r.fertig = false; r.off = null;
+  const r = sb.reise; r.start = performance.now(); r.fertig = false; r.off = null; r.nr = (r.nr || 0) + 1;
   sb.spurFill = 0; sb.offMixAb = 0; sb.erdeGleit = null; sb.Mstart = null; sb.offenAmEnde = false;
   $('karte').classList.remove('da'); $('karte').inert = true;
   setzeText('r1', ''); setzeText('r2', ''); $('reise').classList.add('da'); $('ueber').style.visibility = '';
@@ -692,11 +698,15 @@ function sogBlitz() {
 function reiseSchritt(dt, jetzt) {
   const r = sb.reise, m = sb.m, s = (jetzt - r.start) / 1000;
   const tauS = Math.min(reiseZeit(s), r.tauEnde * 86400), tau = tauS / 86400;
-  const G = r.korn(tau), tE = m.t - tauS * 1000;
-  const Ep = V3(B.erdeOrt(tE));
+  const tE = m.t - tauS * 1000, Ep = V3(B.erdeOrt(tE));
+  // Streifende Schnuppen (0,5 %): ohne die Erdanziehung zeigt der Rückflug anfangs leicht nach unten — nie unter die
+  // gemessene Endhöhe sinken lassen, sonst taucht das Korn in die Erde (Prüffund 08.12., gemessen 8 von 1.702)
+  const boden = B.ERDE_R + m.roh[m.I.hE] / B.AE_KM;
+  const hebe = (P, E) => { const d = P.distanceTo(E); return d < boden ? P.sub(E).multiplyScalar(boden / d).add(E) : P; };
+  const G = hebe(r.korn(tau), Ep);
   // Flugrichtung (rückwärts): nahe der Erde relativ zu ihr, weiter draußen relativ zur Sonne
   const dtau = Math.max(2 / 86400, tau * 0.02);
-  const G2 = r.korn(tau + dtau), Ep2 = V3(B.erdeOrt(tE - dtau * 86400000));
+  const Ep2 = V3(B.erdeOrt(tE - dtau * 86400000)), G2 = hebe(r.korn(tau + dtau), Ep2);
   const dirRel = G2.clone().sub(Ep2).sub(G).add(Ep).normalize();
   const dirHel = G2.clone().sub(G).normalize();
   const dE = G.distanceTo(Ep), altKm = (dE - B.ERDE_R) * B.AE_KM;
@@ -766,7 +776,8 @@ function uebergabe(L) {
   // die Erde läuft auf ihrer Bahn zum Treffpunkt vor (höchstens ein Umlauf)
   sb.erdeGleit = { ab: performance.now(), tau: r.tauEnde % 365.25 };
   sb.offMixAb = performance.now();
-  setTimeout(() => { if (sb && sb.reise === r && r.fertig) zeigeKarte(); }, 3200);
+  const nr = r.nr; // nur DIESER Lauf darf die Karte zeigen, und nur solange die Bahnansicht noch steht (Prüffund 08.12.)
+  setTimeout(() => { if (sb && sb.reise === r && r.fertig && r.nr === nr && ansicht === 'sonne' && !wechselt) zeigeKarte(); }, 3200);
 }
 function zeigeKarte() {
   $('reise').classList.remove('da');
@@ -797,7 +808,7 @@ function sonnBild(dt) {
   else {
     sb.lauf = sb.offenAmEnde ? sb.T : Math.max(0, (jetzt - sb.laufAb) / 1000) * (leise ? 0 : 1);
     // Kamera: erst an der Erde, dann hinaus; nach ~7 s ggf. weiter, damit die Kometenbahn ganz ins Bild passt
-    if (!sFrei) { sAbstandZiel = (verg > 7 ? sb.R2 : sb.R1) * 2.1 * Math.max(1, 0.75 / kamS.aspect); sAzi += dt * 0.025; }
+    if (!sFrei) { sAbstandZiel = (verg > 7 ? sb.R2 : sb.R1) * 2.1 * Math.max(1, 0.75 / kamS.aspect) * (schmal ? 1.3 : 1); sAzi += dt * 0.025; }
     const fz = 1 - Math.exp(-dt * (verg < 3 ? 1.1 : 0.7));
     sAbstand += (sAbstandZiel - sAbstand) * fz;
     sZiel.lerp(sZielZiel, 1 - Math.exp(-dt * 0.9));

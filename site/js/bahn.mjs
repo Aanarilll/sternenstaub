@@ -74,15 +74,16 @@ export function nuOffenAusM(e, M) {
   return 2 * Math.atan(Math.sqrt((e + 1) / (e - 1)) * Math.tanh(H / 2)) / RAD;
 }
 
-// An welchem Knoten traf das Staubkorn die Erde? Liefert wahre Anomalie (Grad) des Knotens, der näher an der Erde liegt.
+// Wo traf das Staubkorn die Erde? Wahre Anomalie (Grad) des Bahnpunkts, der der Erde am nächsten liegt.
+// Nicht nur die Knoten: bei fast flachen Bahnen liegt der nähere Knoten bis 0,07 AE weg (Prüffund 08.12.: 8 von 1.702
+// Körnern flogen sonst rückwärts durch die Erde). Grobe Abtastung, dann Feinsuche.
 export function treffNu(b, erde) {
-  let best = null;
-  for (const nu of [-b.peri, 180 - b.peri]) {
-    const o = ortBeiNu(b, nu); if (!o.every(Number.isFinite)) continue;
-    const d = Math.hypot(o[0] - erde[0], o[1] - erde[1], o[2] - erde[2]);
-    if (!best || d < best.d) best = { nu, d };
-  }
-  return best ? best.nu : 0;
+  const d = nu => { const o = ortBeiNu(b, nu); return o.every(Number.isFinite) ? Math.hypot(o[0] - erde[0], o[1] - erde[1], o[2] - erde[2]) : Infinity; };
+  const grenze = b.e < 1 ? 180 : Math.acos(-1 / b.e) / RAD - 0.01; // offene Bahn: nur der gültige Ast
+  let best = 0, bd = Infinity;
+  for (let k = 0; k <= 1440; k++) { const nu = -grenze + 2 * grenze * k / 1440, x = d(nu); if (x < bd) { bd = x; best = nu; } }
+  for (let s = 2 * grenze / 1440; s > 1e-7; s /= 2) for (const nu of [best - s, best + s]) { const x = d(nu); if (x < bd) { bd = x; best = nu; } }
+  return best;
 }
 
 // Planeten: Keplersche Elemente J2000 mit Änderung je Jahrhundert, E. M. Standish (JPL), Tabelle 1 (gültig 1800–2050).
