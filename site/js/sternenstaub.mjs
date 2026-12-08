@@ -1212,6 +1212,12 @@ function zurErde() {
   }, leise ? 0 : 450);
 }
 $('zurueck').addEventListener('click', zurErde);
+// Für die Android-App: Zurück-Taste. true = die Seite hat etwas geschlossen, false = App darf sich schließen.
+window.__zurueck = () => {
+  if ($('wahl').classList.contains('da')) { schliesseWahl(); return true; }
+  if (ansicht === 'sonne') { if (!wechselt) zurErde(); return true; }
+  return false;
+};
 addEventListener('keydown', e => {
   if (e.key === 'Escape' && $('wahl').classList.contains('da')) { schliesseWahl(); return; }
   if (e.key === 'Escape' && ansicht === 'sonne') zurErde();

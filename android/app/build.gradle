@@ -1,0 +1,64 @@
+// Sternenstaub als Android-App: reines Java, keine Fremdbibliotheken.
+// Die Webseite (Ordner ../../site) wird unverändert als Assets eingepackt und in einer WebView gezeigt.
+plugins {
+    id 'com.android.application'
+}
+
+// Schlüssel liegt bei allen anderen Schlüsseln, nicht im Projekt.
+def schluesselOrdner = new File(System.getProperty("user.home"), "Desktop/WICHTIG_Signaturschluessel")
+def schluesselDaten = new Properties()
+def schluesselDatei = new File(schluesselOrdner, "sternenstaub.keystore.properties")
+if (schluesselDatei.exists()) {
+    schluesselDatei.withInputStream { schluesselDaten.load(it) }
+}
+
+android {
+    namespace 'de.sternenstaub.app'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'de.sternenstaub.app'
+        minSdk 30
+        targetSdk 36
+        versionCode 1
+        versionName '0.1.0'
+    }
+
+    // EINE Quelle: dieselben Dateien wie die Webseite, unter assets/site/
+    sourceSets {
+        main { assets.srcDirs = ['build/seite'] }
+    }
+
+    androidResources {
+        noCompress += ['webp', 'jpg', 'png', 'json', 'js', 'mjs', 'html', 'woff2']
+    }
+
+    signingConfigs {
+        release {
+            storeFile new File(schluesselOrdner, "sternenstaub.keystore")
+            storePassword schluesselDaten.getProperty("storePassword")
+            keyAlias schluesselDaten.getProperty("keyAlias")
+            keyPassword schluesselDaten.getProperty("keyPassword")
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+// Seite vor jedem Bau frisch nach build/seite/site kopieren (ohne Cloudflare-Teile)
+tasks.register('seiteKopieren', Sync) {
+    from('../../site')
+    into('build/seite/site')
+}
+preBuild.dependsOn('seiteKopieren')
