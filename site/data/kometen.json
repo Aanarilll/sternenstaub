@@ -1,5 +1,5 @@
 {
- "quelle": "JPL Small-Body Database (ssd-api.jpl.nasa.gov)",
+ "quelle": "JPL Small-Body Database (ssd-api.jpl.nasa.gov); tpNaechste: JPL Horizons",
  "koerper": {
   "GEM": {
    "name": "(3200) Phaethon",
@@ -13,7 +13,12 @@
    "q": 0.1402777890045519,
    "tp": 2461285.616437576,
    "epoche": "2461200.5",
-   "voll": "3200 Phaethon (1983 TB)"
+   "voll": "3200 Phaethon (1983 TB)",
+   "tpNaechste": [
+    2461285.6169,
+    2461809.2118,
+    2462332.9032
+   ]
   },
   "PER": {
    "name": "109P/Swift-Tuttle",
@@ -27,7 +32,10 @@
    "q": 0.959516155068868,
    "tp": 2448968.499784556,
    "epoche": "2450000.5",
-   "voll": "109P/Swift-Tuttle"
+   "voll": "109P/Swift-Tuttle",
+   "tpNaechste": [
+    2497757.9052
+   ]
   },
   "LEO": {
    "name": "55P/Tempel-Tuttle",
@@ -41,7 +49,12 @@
    "q": 0.976427915467506,
    "tp": 2450872.5977341123,
    "epoche": "2451040.5",
-   "voll": "55P/Tempel-Tuttle"
+   "voll": "55P/Tempel-Tuttle",
+   "tpNaechste": [
+    2463007.4796,
+    2475357.5775,
+    2487484.9201
+   ]
   },
   "ORI": {
    "name": "1P/Halley",
@@ -55,7 +68,11 @@
    "q": 0.5748638313743413,
    "tp": 2446469.9736161465,
    "epoche": "2439875.5",
-   "voll": "1P/Halley"
+   "voll": "1P/Halley",
+   "tpNaechste": [
+    2474034.2201,
+    2500573.3904
+   ]
   },
   "ETA": {
    "name": "1P/Halley",
@@ -69,7 +86,11 @@
    "q": 0.5748638313743413,
    "tp": 2446469.9736161465,
    "epoche": "2439875.5",
-   "voll": "1P/Halley"
+   "voll": "1P/Halley",
+   "tpNaechste": [
+    2474034.2201,
+    2500573.3904
+   ]
   },
   "URS": {
    "name": "8P/Tuttle",
@@ -83,7 +104,12 @@
    "q": 1.027263094466541,
    "tp": 2454492.5180154694,
    "epoche": "2454701.5",
-   "voll": "8P/Tuttle"
+   "voll": "8P/Tuttle",
+   "tpNaechste": [
+    2464435.7714,
+    2469462.5202,
+    2474517.4063
+   ]
   },
   "QUA": {
    "name": "2003 EH1",
@@ -97,7 +123,12 @@
    "q": 1.190914555042712,
    "tp": 2460759.765189602,
    "epoche": "2461200.5",
-   "voll": "196256 (2003 EH1)"
+   "voll": "196256 (2003 EH1)",
+   "tpNaechste": [
+    2462776.3438,
+    2464794.4932,
+    2466817.4999
+   ]
   },
   "LYR": {
    "name": "C/1861 G1 (Thatcher)",
@@ -111,7 +142,8 @@
    "q": 0.9207,
    "tp": 2400930.3899,
    "epoche": "2400920.5",
-   "voll": "C/1861 G1 (Thatcher)"
+   "voll": "C/1861 G1 (Thatcher)",
+   "tpNaechste": []
   },
   "DRA": {
    "name": "21P/Giacobini-Zinner",
@@ -125,7 +157,12 @@
    "q": 1.013441001282255,
    "tp": 2458371.7659019353,
    "epoche": "2458070.5",
-   "voll": "21P/Giacobini-Zinner"
+   "voll": "21P/Giacobini-Zinner",
+   "tpNaechste": [
+    2463108.5785,
+    2465559.6046,
+    2468021.9288
+   ]
   },
   "STA": {
    "name": "2P/Encke",
@@ -139,7 +176,12 @@
    "q": 0.3392627321016905,
    "tp": 2460240.0519815893,
    "epoche": "2460704.5",
-   "voll": "2P/Encke"
+   "voll": "2P/Encke",
+   "tpNaechste": [
+    2461446.7271,
+    2462653.5952,
+    2463859.3728
+   ]
   },
   "NTA": {
    "name": "2P/Encke",
@@ -153,7 +195,12 @@
    "q": 0.3392627321016905,
    "tp": 2460240.0519815893,
    "epoche": "2460704.5",
-   "voll": "2P/Encke"
+   "voll": "2P/Encke",
+   "tpNaechste": [
+    2461446.7271,
+    2462653.5952,
+    2463859.3728
+   ]
   },
   "MON": {
    "name": "C/1917 F1 (Mellish)",
@@ -167,7 +214,11 @@
    "q": 0.1901965582938094,
    "tp": 2421329.675498982,
    "epoche": "2421335.5",
-   "voll": "C/1917 F1 (Mellish)"
+   "voll": "C/1917 F1 (Mellish)",
+   "tpNaechste": [
+    2472986.6308,
+    2524231.0007
+   ]
   }
  }
 }

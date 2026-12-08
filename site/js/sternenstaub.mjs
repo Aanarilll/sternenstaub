@@ -140,18 +140,24 @@ erdSzene.add(new THREE.Mesh(new THREE.SphereGeometry(1.085, 96, 64), luftMat));
 // fast jedes Handy hat über 1.700 Gerätepixel (390×844 bei 3-fach = 2.532) — Prüffund 08.12.
 const handy = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) <= 600;
 const DET_PX = gross && !handy ? 1024 : 512;
-let detZellen = null, detKern = null, detSchluessel = '', detLaedt = false, detZiel = 0;
+let detZellen = null, detKern = null, detSchluessel = '', detLaedt = false, detZiel = 0, detWunsch = null;
 fetch('textures/detail/index.json').then(r => r.ok ? r.json() : null)
   .then(j => {
     if (!j) return;
     detZellen = new Set(j.zellen.map(([c, r]) => c + '_' + r));
     // Mitte eines Flickens nur, wo alle 8 Nachbarn da sind — sonst hätte er eine harte Kante mitten im Bild
     detKern = new Set(j.zellen.filter(([c, r]) => [-1, 0, 1].every(i => [-1, 0, 1].every(k => r + k < 0 || r + k > 19 || detZellen.has(((c + i + 40) % 40) + '_' + (r + k))))).map(([c, r]) => c + '_' + r));
+    if (detWunsch) ladeDetail(...detWunsch); // Tipp kam, bevor die Liste da war
   }).catch(() => {});
 const ladeBild = src => new Promise(ok => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = src; });
 const latLon = v => { const l = v.length(); return [Math.asin(v.y / l) / Math.PI * 180, Math.atan2(-v.z, v.x) / Math.PI * 180]; };
 async function ladeDetail(lat, lon) {
-  if (!detZellen || detLaedt || !Number.isFinite(lat) || !Number.isFinite(lon)) return;
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+  // Läuft schon ein Auftrag, den Wunsch merken und danach nachholen — vorher ging er verloren: Tipp in den USA,
+  // während Europa noch lud → Sturz und Reise ohne scharfen Flicken (Prüffund 08.12., nachgestellt mit langsamem Netz)
+  detWunsch = [lat, lon];
+  if (!detZellen || detLaedt) return;
+  detWunsch = null;
   const c = ((Math.floor((lon + 180) / 9) % 40) + 40) % 40, r = Math.min(19, Math.max(0, Math.floor((90 - lat) / 9)));
   const r0 = Math.min(17, Math.max(0, r - 1)); // drei Zeilen, nie über einen Pol hinaus
   const schl = c + '_' + r0;
@@ -160,12 +166,13 @@ async function ladeDetail(lat, lon) {
   try {
     const N = DET_PX * 3, leinwand = () => { const l = document.createElement('canvas'); l.width = l.height = N; return l; };
     const lt = leinwand(), ln = leinwand(), gt = lt.getContext('2d'), gn = ln.getContext('2d');
-    const auftraege = [];
+    const auftraege = []; let fehlt = 0;
     for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
       const id = ((c - 1 + i + 40) % 40) + '_' + (r0 + j);
       if (!detZellen.has(id)) continue;
       auftraege.push(Promise.all([ladeBild(`textures/detail/t_${id}.webp`), ladeBild(`textures/detail/n_${id}.webp`)]).then(([a, b]) => {
         if (a && b) { gt.drawImage(a, i * DET_PX, j * DET_PX, DET_PX, DET_PX); gn.drawImage(b, i * DET_PX, j * DET_PX, DET_PX, DET_PX); }
+        else fehlt++;
       }));
     }
     await Promise.all(auftraege);
@@ -176,8 +183,11 @@ async function ladeDetail(lat, lon) {
     detail.b.value.set(((c - 1 + 40) % 40) * 9 - 180, 90 - r0 * 9, 27);
     detail.lod.value = Math.log2(N / ((K === '4k' ? 4096 : 2048) * 27 / 360)); // Flicken so weich wie die Grundkarte
     for (const t of alt) if (t !== leerTex) t.dispose();
-    detSchluessel = schl;
-  } finally { detLaedt = false; }
+    detSchluessel = fehlt ? '' : schl; // fehlte eine Zelle (Netz), beim nächsten Anlass neu versuchen statt für immer Loch
+  } finally {
+    detLaedt = false;
+    if (detWunsch) { const [a, b] = detWunsch; detWunsch = null; ladeDetail(a, b); }
+  }
 }
 
 // Sterne (fester Zufall) — für beide Szenen
@@ -607,9 +617,9 @@ function baueKomet(k) {
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3)); // Lage entsteht im Shader
     geo.setAttribute('aS', new THREE.BufferAttribute(a, 4));
     const p = new THREE.Points(geo, new THREE.ShaderMaterial({
-      uniforms: { uAnti: { value: new THREE.Vector3(1, 0, 0) }, uRueck: { value: new THREE.Vector3(0, 0, 1) }, uL: { value: 0 },
+      uniforms: { uAnti: { value: new THREE.Vector3(1, 0, 0) }, uRueck: { value: new THREE.Vector3(0, 0, 1) }, uK: { value: 1 }, uL: { value: 0 },
         uZeit: { value: 0 }, uPx: { value: PX }, uStark: { value: 0 }, uPxL: { value: 100 } },
-      vertexShader: `attribute vec4 aS; uniform vec3 uAnti, uRueck; uniform float uL, uZeit, uPx, uStark, uPxL; varying float vA; varying float vT;
+      vertexShader: `attribute vec4 aS; uniform vec3 uAnti, uRueck; uniform float uK, uL, uZeit, uPx, uStark, uPxL; varying float vA; varying float vT;
         void main(){
           // aS = (Platz längs, quer 1, quer 2, Tempo); jedes Teilchen wandert vom Kern hinaus und beginnt dann von vorn
           float t = fract(aS.x + uZeit * ${art === 'ion' ? '0.07' : '0.025'} * (0.6 + aS.w));
@@ -618,7 +628,7 @@ function baueKomet(k) {
           ${art === 'ion'
             ? `P = uAnti * uL * t + (uRueck * aS.y + n * aS.z) * uL * 0.010 * (0.25 + 1.6 * t) + uRueck * uL * 0.018 * sin(t * 9.0 + uZeit * 0.8 + aS.w * 6.0) * t;
                vA = pow(1.0 - t, 1.3) * smoothstep(0.0, 0.03, t);`
-            : `P = uAnti * uL * t + uRueck * uL * (0.42 * t * t + 0.10 * t * aS.y) + n * uL * 0.035 * t * aS.z;
+            : `P = uAnti * uL * t + uRueck * uL * (0.42 * uK * t * t + 0.10 * t * aS.y) + n * uL * 0.035 * t * aS.z;
                vA = pow(1.0 - t, 1.1) * smoothstep(0.0, 0.02, t);`}
           vT = t;
           vA *= uStark;
@@ -651,9 +661,12 @@ function baueKomet(k) {
     const v = new THREE.Vector3(...o2).sub(g.position), rueck = v.clone().negate().addScaledVector(anti, v.dot(anti)).normalize();
     const stark = kometAktiv(r, k.art);
     const Li = k.art === 'Komet' ? 0.28 * Math.min(1.6, 1 / (r * r)) * stark : 0;
-    const Ld = 0.13 * Math.min(2.2, 1 / r ** 1.5) * Math.sqrt(stark);
+    // Asteroid (Phaethon): beobachtet nur ein kurzer, gerader Schweif nahe der Sonne, nach heutiger Deutung Natrium-Gas,
+    // nicht Staub. Mit Kometen-Formel wurde er 0,108 AE lang (~45× zu lang, Prüffund 08.12.) → höchstens 0,01 AE
+    // (noch ~4× überhöht, damit man ihn sieht; Karte sagt „überhöht“) und ohne Krümmung.
+    const Ld = k.art === 'Komet' ? 0.13 * Math.min(2.2, 1 / r ** 1.5) * Math.sqrt(stark) : 0.01 * Math.min(1, stark / 0.15);
     for (const [pt, L, s] of [[staub, Ld, Math.sqrt(stark) * (k.art === 'Komet' ? 1 : 0.6)], [ion, Li, stark]]) {
-      const u = pt.material.uniforms; u.uAnti.value.copy(anti); u.uRueck.value.copy(rueck); u.uL.value = L; u.uStark.value = L > 0 ? s : 0;
+      const u = pt.material.uniforms; u.uAnti.value.copy(anti); u.uRueck.value.copy(rueck); u.uK.value = k.art === 'Komet' ? 1 : 0; u.uL.value = L; u.uStark.value = L > 0 ? s : 0;
     }
     Object.assign(zustand, { r, stark, Li, Ld, anti, rueck, n: new THREE.Vector3().crossVectors(anti, rueck).normalize() });
     return zustand;
@@ -934,14 +947,22 @@ function reiseSchritt(dt, jetzt) {
 // ---------- Besuch beim Mutterkörper: hinfliegen, dann Zeitraffer bis zu seiner nächsten Sonnennähe ----------
 const B_AN = 3.4, B_ZR = 7.5, B_HALT = 2.6; // Sekunden: Anflug, Zeitraffer, Stehen
 const jahrMonat = ms => new Date(ms).toLocaleDateString('de-DE', { month: 'long', year: 'numeric' });
+// Nächste Sonnennähe nach t. kepler = wo die ungestörte Bahn (danach läuft das Bild) ihr Perihel hat;
+// echt = Termin aus JPL Horizons mit Störungen (kometen.json tpNaechste). Die ungestörte Rechnung lag bei Halley
+// ein halbes Jahr daneben (Januar 2062 statt 28.07.2061, Prüffund 08.12.) — angezeigt wird darum immer `echt`.
+// Fehlt ein Horizons-Termin (Umlauf > 200 Jahre, z. B. Thatcher), ist er geschätzt → nur „etwa <Jahr>“.
 function naechstePerihel(k, t) {
-  const P = 365.25 * k.a ** 1.5, jd = t / 86400000 + 2440587.5;
-  const tp = k.tp + Math.ceil((jd - k.tp) / P) * P;
-  return (tp - 2440587.5) * 86400000;
+  const P = 365.25 * k.a ** 1.5, jd = t / 86400000 + 2440587.5, ms = j => (j - 2440587.5) * 86400000;
+  const kepler = ms(k.tp + Math.ceil((jd - k.tp) / P) * P);
+  const h = (k.tpNaechste || []).find(j => j > jd);
+  return { kepler, echt: h ? ms(h) : kepler, geschaetzt: !h };
 }
+const sonnennaeheText = (BS, ms = BS.tP) => BS.geschaetzt ? 'etwa ' + new Date(ms).getFullYear() : jahrMonat(ms);
 function besuchStart(L, G) {
   const k = sb.objs.kometK;
-  const t0 = sb.m.t, tP = naechstePerihel(k, t0);
+  const t0 = sb.m.t, np = naechstePerihel(k, t0), tP = np.kepler;
+  // Bild läuft bis zum Kepler-Perihel, die angezeigte Uhr wird gleichmäßig auf den echten Termin gestreckt
+  const anzeige = tk => t0 + (tk - t0) * (np.echt - t0) / Math.max(1, tP - t0);
   // Zeitraffer-Uhr: gleichmäßig im Logarithmus des Sonnenabstands (plus etwas Zeit), sonst rast der Komet nach Kepler
   // die letzten Wochen vor der Sonnennähe in einem einzigen Bild herunter
   const N = 600, uhr = [0]; let rAlt = null;
@@ -952,7 +973,7 @@ function besuchStart(L, G) {
   const ges = uhr[N] || 1;
   const zeitBei = u => { const z = u * ges; let j = 1; while (j < N && uhr[j] < z) j++;
     const f = (z - uhr[j - 1]) / Math.max(1e-12, uhr[j] - uhr[j - 1]); return t0 + (tP - t0) * (j - 1 + Math.min(1, Math.max(0, f))) / N; };
-  sb.besuch = { ab: performance.now(), P0: kamS.position.clone(), L0: L.clone(), G: G.clone(), t0, tP, zeitBei, d: 0 };
+  sb.besuch = { ab: performance.now(), P0: kamS.position.clone(), L0: L.clone(), G: G.clone(), t0, tP: np.echt, geschaetzt: np.geschaetzt, anzeige, zeitBei, d: 0 };
   if (sb.besuchSofort) { sb.besuch.ab -= (B_AN + B_ZR + B_HALT) * 1000 + 50; sb.besuchSofort = false; }
   erdeS.visible = mondS.visible = mondSp.visible = glutSp.visible = false;
   for (const o of sonnGruppe.children) { if (o.isLine && o !== sb.spur) o.material.opacity = o.userData.basis; else if (o.isSprite) o.material.opacity = 1; }
@@ -965,7 +986,9 @@ function besuchSchritt(dt, jetzt) {
   // Blick fast senkrecht auf die Ebene der Schweife (dort sieht man die Krümmung des Staubschweifs), Schweif mittig
   // Hochformat: der Schweif liegt quer, das Bild ist schmal → weiter weg, sonst stand der Kopf außerhalb (Prüffund 08.12., 390×844)
   const Lmax = Math.max(z.Li, z.Ld), dZiel = Math.max(0.01, 2.3 * Lmax * Math.max(1, 0.8 / kamS.aspect));
-  BS.d = BS.d ? BS.d + (dZiel - BS.d) * (1 - Math.exp(-dt * 1.6)) : dZiel;
+  // wächst der Schweif (nahe der Sonne schnell), sofort zurückweichen; nur das Herankommen ist träge — sonst lief
+  // der Kopf im Hochformat aus dem Bild (Prüffund 08.12., Mellish bei 0,46 AE)
+  BS.d = BS.d ? (dZiel > BS.d ? BS.d + (dZiel - BS.d) * (1 - Math.exp(-dt * 8)) : BS.d + (dZiel - BS.d) * (1 - Math.exp(-dt * 1.6))) : dZiel;
   const ziel = ko.position.clone().addScaledVector(z.anti, Math.min(Lmax, BS.d) * 0.38);
   const kamZiel = ziel.clone().addScaledVector(z.n, BS.d * 0.86).addScaledVector(z.anti, -BS.d * 0.22).addScaledVector(z.rueck, -BS.d * 0.3);
   const e = glatt(0, B_AN, b);
@@ -978,11 +1001,15 @@ function besuchSchritt(dt, jetzt) {
   const rT = zahlDe(z.r, z.r < 10 ? 2 : 0) + ' AE von der Sonne';
   const ohne = z.stark < 0.003 ? /* gleiche Schwelle wie im Shader: ab da ist nichts zu sehen */ (k.art === 'Komet' ? ' · gefroren, ohne Schweif' : ' · ein Asteroid, ohne Schweif') : '';
   if (b < B_AN) { setzeText('r1', `Zu ${k.name}`); setzeText('r2', `an diesem Tag ${rT}${ohne}`); }
-  else if (b < B_AN + B_ZR) { setzeText('r1', `${k.name} im Zeitraffer bis zur Sonnennähe`); setzeText('r2', `${jahrMonat(tK)} · ${rT}${ohne}`); }
-  else { setzeText('r1', z.stark > 0.03 ? `Sonnennähe ${jahrMonat(BS.tP)}: so zieht ${k.art === 'Komet' ? 'er' : 'er'} seine Spur` : `Sonnennähe ${jahrMonat(BS.tP)}`);
-    setzeText('r2', `${rT}${z.stark > 0.03 ? ' · Schweif nach Sonnenabstand geschätzt' : ohne}`); }
+  else if (b < B_AN + B_ZR) { setzeText('r1', `${k.name} im Zeitraffer bis zur Sonnennähe`); setzeText('r2', `${sonnennaeheText(BS, BS.anzeige(tK))} · ${rT}${ohne}`); }
+  else {
+    const sn = `Sonnennähe ${sonnennaeheText(BS)}`, aktiv = z.stark > 0.03;
+    // Phaethon: nahe der Sonne ein schwacher, wohl gasförmiger Schweif (Natrium) — kein Staub, den er „verliert“
+    setzeText('r1', !aktiv ? sn : k.art === 'Komet' ? `${sn}: so zieht er seine Spur` : `${sn}: nur ein schwacher Schweif`);
+    setzeText('r2', `${rT}${aktiv ? (k.art === 'Komet' ? ' · Schweif nach Sonnenabstand geschätzt' : ' · Schweif überhöht gezeichnet') : ohne}`); }
   if (b > B_AN + B_ZR + B_HALT) {
-    const el = sb.objs.kometSchild; el.textContent = `${k.name} · Sonnennähe ${jahrMonat(BS.tP)}`;
+    // Erde und Planeten bleiben am Tag der Schnuppe stehen, nur der Komet steht in seiner Sonnennähe → so sagen
+    const el = sb.objs.kometSchild; el.textContent = `${k.name} · in seiner Sonnennähe ${sonnennaeheText(BS)}`;
     el.style.display = ''; el._w = el.offsetWidth;
     sb.besuch = null; uebergabe(ziel);
   }
@@ -1226,8 +1253,10 @@ function fuelleKarte(m) {
   $('kKlein').textContent = ['Bahn gemessen vom Global Meteor Network', 'Planeten aus Bahnelementen nach Standish (JPL)',
     ...(k ? [`${k.art === 'Komet' ? 'Kometenbahn' : 'Bahn des Mutterkörpers'}: JPL Small-Body Database`] : [])].join(' · ') +
     '. Bahnen und Abstände maßstäblich, die Punkte viel zu groß. Der Lichtpunkt läuft mit Keplers Tempo: nahe der Sonne schnell, draußen langsam.' +
-    (k ? ` Schweif von ${k.name}: Länge und Helligkeit grob nach dem Sonnenabstand geschätzt, Kern und Koma viel zu groß.` +
-      (sb && sb.reise ? ' Am Ende der Reise läuft er im Zeitraffer bis zu seiner nächsten Sonnennähe (ungestörte Bahn).' : '') : '') +
+    (k ? (k.art === 'Komet' ? ` Schweif von ${k.name}: Länge und Helligkeit grob nach dem Sonnenabstand geschätzt, Kern und Koma viel zu groß.`
+      : ` ${k.name} zeigt nur ganz nahe der Sonne einen schwachen, kurzen Schweif (vermutlich Gas, kein Staub); hier etwa vierfach verlängert, damit man ihn sieht.`) +
+      (sb && sb.reise ? ' Am Ende der Reise läuft er im Zeitraffer bis zu seiner nächsten Sonnennähe: das Bild folgt der ungestörten Bahn, der genannte Termin stammt aus JPL Horizons (mit der Anziehung der Planeten)' +
+        ((k.tpNaechste || []).length ? '.' : '; für diesen Kometen gibt es dort keinen, darum nur ungefähr.') : '') : '') +
     (sb && sb.reise ? ' Die Reise zurück folgt der ungestörten Bahn um die Sonne (ohne die Anziehung von Erde und Planeten); Erde und Mond stehen jeweils an ihrem Ort von damals, in wahrer Größe.' : '');
 }
 
