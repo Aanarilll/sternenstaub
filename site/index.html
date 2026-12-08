@@ -23,6 +23,7 @@ html,body{height:100%;margin:0}
 body{background:var(--bg);color:var(--ink);font:16px/1.5 "Instrument Sans",system-ui,sans-serif;overflow:hidden;-webkit-font-smoothing:antialiased}
 canvas#welt{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
 canvas#welt.zieht{cursor:grabbing}
+canvas#welt.zeigt{cursor:pointer}
 button{font:inherit;color:inherit}
 .kopf{position:fixed;left:max(4vw,16px,env(safe-area-inset-left));top:max(28px,env(safe-area-inset-top));width:min(360px,40vw);pointer-events:none;z-index:2}
 .kopf>*{pointer-events:auto}
@@ -80,6 +81,29 @@ h1{font:400 clamp(40px,4.6vw,60px)/1.02 "Fraunces",serif;letter-spacing:-.02em;m
 .laden{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);color:var(--leise);font-size:15px;z-index:5;text-align:center;transition:opacity .6s}
 .laden.weg{opacity:0;pointer-events:none}
 .fehler{color:#ffb4a0}
+.wahl{position:fixed;z-index:4;left:0;top:0;min-width:240px;max-width:min(340px,calc(100% - 16px));background:rgba(6,9,18,.9);border:1px solid var(--linie);border-radius:14px;padding:8px;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);display:none}
+.wahl.da{display:block}
+.wahl p{margin:4px 8px 6px;font-size:13px;color:var(--still)}
+.wahl button{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:10px;width:100%;padding:10px 10px;border-radius:9px;cursor:pointer;font-size:14.5px;color:var(--ink)}
+.wahl button:hover,.wahl button:focus-visible{background:rgba(255,255,255,.08)}
+.wahl i{width:9px;height:9px;border-radius:50%;flex:none;box-shadow:0 0 8px currentColor}
+.schwebe{position:fixed;left:0;top:0;z-index:3;pointer-events:none;font-size:13px;color:var(--ink);background:rgba(6,9,18,.82);border:1px solid var(--linie);padding:4px 10px;border-radius:999px;white-space:nowrap;opacity:0;transition:opacity .15s}
+.schwebe.da{opacity:1}
+.sog{position:fixed;inset:0;pointer-events:none;z-index:4;opacity:0;background:radial-gradient(circle at var(--x,50%) var(--y,50%),rgba(255,252,242,1) 0,rgba(255,214,150,.95) 9%,rgba(255,140,60,.55) 24%,rgba(120,40,10,.2) 45%,rgba(4,6,12,0) 70%)}
+.reise{position:fixed;left:50%;bottom:max(34px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:3;text-align:center;pointer-events:none;opacity:0;transition:opacity .6s;width:min(680px,calc(100% - 32px))}
+.reise.da{opacity:1}
+.reise p{margin:0;text-shadow:0 0 14px #000,0 0 4px #000}
+.reise .r1{font:400 clamp(22px,2.6vw,30px)/1.25 "Fraunces",serif;letter-spacing:-.01em}
+.reise .r2{margin-top:6px;font-size:15px;color:var(--glut);font-variant-numeric:tabular-nums;letter-spacing:.02em}
+.ueber{all:unset;position:fixed;right:max(4vw,16px,env(safe-area-inset-right));bottom:max(30px,env(safe-area-inset-bottom));z-index:3;cursor:pointer;color:var(--leise);font-size:14px;padding:8px 14px;border:1px solid var(--linie);border-radius:999px;background:rgba(6,9,18,.5);opacity:0;pointer-events:none;transition:opacity .6s}
+.reise.da~.ueber{opacity:1;pointer-events:auto}
+.ueber:hover,.ueber:focus-visible{color:#fff}
+.nochmal{all:unset;cursor:pointer;color:var(--glut);font-size:14.5px;padding:6px 0;margin-left:18px}
+.nochmal:hover,.nochmal:focus-visible{color:#fff}
+.nochmal[hidden]{display:none}
+/* Laptop mit wenig Höhe: Liste der Ströme darf nicht in die Zeitleiste laufen */
+@media (min-width:761px) and (max-height:900px){.farbe{display:none}.unter{margin-bottom:16px}.stroeme{margin-top:16px}.stroeme button{padding:6px 10px}}
+@media (min-width:761px) and (max-height:760px){.unter{display:none}.stroeme li:nth-child(n+5){display:none}}
 @media (max-width:760px){
   .kopf{width:auto;right:16px;top:max(16px,env(safe-area-inset-top))}
   h1{font-size:34px;margin:0 0 2px}
@@ -95,7 +119,9 @@ h1{font:400 clamp(40px,4.6vw,60px)/1.02 "Fraunces",serif;letter-spacing:-.02em;m
   .chips::-webkit-scrollbar{display:none}
   .chips button{all:unset;flex:none;padding:6px 12px;border-radius:999px;border:1px solid var(--linie);font-size:13.5px;color:var(--leise);background:rgba(255,255,255,.04)}
   .chips button[aria-pressed=true]{color:#fff;background:rgba(255,194,122,.16);border-color:rgba(255,194,122,.4)}
-  .tipp{bottom:calc(206px + env(safe-area-inset-bottom));font-size:13.5px}
+  .tipp{bottom:calc(206px + env(safe-area-inset-bottom));font-size:13.5px;white-space:normal;width:max-content;max-width:calc(100% - 32px);text-align:center}
+  .reise{bottom:calc(74px + env(safe-area-inset-bottom))}
+  .ueber{left:50%;right:auto;transform:translateX(-50%);bottom:max(18px,env(safe-area-inset-bottom))}
   .karte{left:12px;right:12px;width:auto;top:auto;bottom:max(12px,env(safe-area-inset-bottom));max-height:46%;padding:12px 16px 12px}
   .karte .klein{display:none}
   .karte h2{font-size:23px}
@@ -138,7 +164,7 @@ h1{font:400 clamp(40px,4.6vw,60px)/1.02 "Fraunces",serif;letter-spacing:-.02em;m
   Daten: <a href="https://globalmeteornetwork.org/" target="_blank" rel="noopener">Global Meteor Network</a> · <a href="quellen.html">Quellen</a>
 </aside>
 
-<div class="tipp" id="tipp">Tippe eine Sternschnuppe an: sie fliegt ihre Bahn zurück</div>
+<div class="tipp" id="tipp">Tippe eine Sternschnuppe an und flieg mit ihr zurück</div>
 
 <nav class="leiste" aria-label="Zeitraffer">
   <div class="chips" id="chips"></div>
@@ -151,7 +177,7 @@ h1{font:400 clamp(40px,4.6vw,60px)/1.02 "Fraunces",serif;letter-spacing:-.02em;m
 </nav>
 
 <section class="karte" id="karte" aria-live="polite" inert>
-  <button class="zurueck" id="zurueck" type="button">← Zurück zur Erde</button>
+  <button class="zurueck" id="zurueck" type="button">← Zurück zur Erde</button><button class="nochmal" id="nochmal" type="button" hidden>↻ Noch mal mitfliegen</button>
   <h2 id="kTitel"></h2>
   <p class="wo" id="kWo"></p>
   <dl class="werte" id="kWerte"></dl>
@@ -161,6 +187,11 @@ h1{font:400 clamp(40px,4.6vw,60px)/1.02 "Fraunces",serif;letter-spacing:-.02em;m
 </section>
 <div id="schilder"></div>
 <div class="blende" id="blende"></div>
+<div class="sog" id="sog"></div>
+<div class="wahl" id="wahl" role="dialog" aria-label="Sternschnuppe aussuchen"></div>
+<div class="schwebe" id="schwebe" aria-hidden="true"></div>
+<div class="reise" id="reise" aria-live="polite"><p class="r1" id="r1"></p><p class="r2" id="r2"></p></div>
+<button class="ueber" id="ueber" type="button">Überspringen ›</button>
 
 <script type="module" src="js/sternenstaub.mjs"></script>
 </body>

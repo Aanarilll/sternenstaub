@@ -193,7 +193,7 @@ function baueSchnuppen() {
 }
 
 // ---------- Schnuppen als Shader-Striche + Köpfe/Nachglühen ----------
-const uni = { uT: { value: 0 }, uDur: { value: DUR }, uSel: { value: -1 }, uPx: { value: PX }, uAufl: { value: new THREE.Vector2(1, 1) }, uGlut: { value: GLUT }, uWahl: { value: -1 }, uZoom: { value: 1 } };
+const uni = { uT: { value: 0 }, uDur: { value: DUR }, uSel: { value: -1 }, uPx: { value: PX }, uAufl: { value: new THREE.Vector2(1, 1) }, uGlut: { value: GLUT }, uWahl: { value: -1 }, uZoom: { value: 1 }, uHover: { value: -1 } };
 function baueGeometrie() {
   const n = M.length;
   const sA = new Float32Array(n * 12), sB = new Float32Array(n * 12), sEcke = new Float32Array(n * 8), sT = new Float32Array(n * 4),
@@ -215,9 +215,10 @@ function baueGeometrie() {
   for (const [n2, a, s] of [['aA', sA, 3], ['aB', sB, 3], ['aEcke', sEcke, 2], ['aT', sT, 1], ['aHell', sH, 1], ['aFarbe', sF, 3], ['aCode', sC, 1], ['aI', sI, 1]])
     g.setAttribute(n2, new THREE.BufferAttribute(a, s));
   g.setIndex(new THREE.BufferAttribute(idx, 1));
-  const kopfzeilen = `uniform float uT, uDur, uSel, uPx, uGlut, uWahl, uZoom; uniform vec2 uAufl;
+  const kopfzeilen = `uniform float uT, uDur, uSel, uPx, uGlut, uWahl, uZoom, uHover; uniform vec2 uAufl;
     attribute vec3 aA, aB; attribute float aT, aHell, aCode, aI; attribute vec3 aFarbe;
-    float auswahl(){ if (uWahl >= 0.0) return abs(aI - uWahl) < 0.5 ? 1.6 : 0.10; return (uSel < 0.0 || abs(aCode - uSel) < 0.5) ? 1.0 : 0.10; }`;
+    float auswahl(){ if (uHover >= 0.0 && abs(aI - uHover) < 0.5) return 2.2; // Maus darüber: diese wird es
+      if (uWahl >= 0.0) return abs(aI - uWahl) < 0.5 ? 1.6 : 0.10; return (uSel < 0.0 || abs(aCode - uSel) < 0.5) ? 1.0 : 0.10; }`;
   const strich = new THREE.Mesh(g, new THREE.ShaderMaterial({
     // DoubleSide: die Vierecke werden im Shader quer zur Bildschirmrichtung aufgespannt, ihre Drehrichtung ist fest
     // "falsch herum" — mit FrontSide verwarf die Grafikkarte ALLE Striche (gemessen 08.12.)
@@ -293,7 +294,7 @@ function baueGeometrie() {
 // ---------- Erd-Kamera + Gesten ----------
 let blick = new THREE.Vector3(...B.vektor(38, 8)).normalize(), freiBis = 0;
 let zoom = 1, zoomZiel = 1, ABSTAND = 4, versatzY = 0, schmal = false;
-const ZMAX = 4;
+const ZMAX = 7; // so nah, dass auch dichte Gruppen (viele Kameras über Kroatien) auseinanderliegen
 function groesse() {
   const w = innerWidth, h = innerHeight; schmal = w <= 760;
   renderer.setSize(w, h, false);
@@ -304,13 +305,15 @@ function groesse() {
     const r = Math.min(w * 0.46, (unten - oben) * 0.46);
     ABSTAND = Math.sqrt(1 + (h / (2 * r * Math.tan(15 * Math.PI / 180))) ** 2);
     versatzY = h / 2 - (oben + unten) / 2;
-    kamE.setViewOffset(w, h, 0, versatzY, w, h);
+    eOff = { x: 0, y: versatzY };
   } else {
     ABSTAND = 4.25;
-    kamE.setViewOffset(w, h, -w * 0.15, h * 0.02, w, h);
+    eOff = { x: -w * 0.15, y: h * 0.02 };
   }
+  kamE.setViewOffset(w, h, eOff.x, eOff.y, w, h);
   kamE.updateProjectionMatrix();
-  kamS.clearViewOffset(); kamS.setViewOffset(w, h, schmal ? 0 : -w * 0.14, schmal ? h * 0.2 : 0, w, h); kamS.updateProjectionMatrix();
+  sOff = { x: schmal ? 0 : -w * 0.14, y: schmal ? h * 0.2 : 0 };
+  kamS.clearViewOffset(); kamS.setViewOffset(w, h, sOff.x, sOff.y, w, h); kamS.updateProjectionMatrix();
 }
 addEventListener('resize', groesse);
 
@@ -327,7 +330,7 @@ canvas.addEventListener('pointerdown', e => {
   canvas.classList.add('zieht');
 });
 canvas.addEventListener('pointermove', e => {
-  const f = finger.get(e.pointerId); if (!f) return;
+  const f = finger.get(e.pointerId); if (!f) { schwebe(e); return; }
   const dx = e.clientX - f.x, dy = e.clientY - f.y; f.x = e.clientX; f.y = e.clientY;
   if (druck) druck.weg += Math.abs(dx) + Math.abs(dy);
   if (finger.size === 2) {
@@ -349,20 +352,27 @@ canvas.addEventListener('pointermove', e => {
 const loslassen = e => {
   finger.delete(e.pointerId); if (finger.size < 2) spreiz0 = 0;
   if (!finger.size) canvas.classList.remove('zieht');
-  if (druck && e.type === 'pointerup' && druck.weg < 10 && performance.now() - druck.t < 600 && ansicht === 'erde') waehle(e.clientX, e.clientY);
+  const tipp = druck && e.type === 'pointerup' && druck.weg < 10 && performance.now() - druck.t < 600;
+  if (tipp && ansicht === 'erde' && !wechselt) {
+    // Maus: genau die Schnuppe, die gerade aufleuchtet (was man sieht, bekommt man); Finger: tippe()
+    if (e.pointerType === 'mouse' && uni.uHover.value >= 0) oeffneBahn(uni.uHover.value); else tippe(e.clientX, e.clientY);
+  } else if (tipp && ansicht === 'sonne' && reiseLaeuft()) ueberspringen();
+  else if (tipp && ansicht === 'sonne' && sb && sb.reise && sb.reise.fertig && !$('karte').classList.contains('da')) zeigeKarte();
   druck = null;
 };
 canvas.addEventListener('pointerup', loslassen); canvas.addEventListener('pointercancel', loslassen);
+canvas.addEventListener('pointerleave', () => { if (ansicht === 'erde') setzeHover(-1); });
 
-// Antippen: nächste sichtbare Schnuppe am Bildschirm (Kopf oder Nachglühen)
+// Antippen: alle sichtbaren Schnuppen (Kopf oder Nachglühen) im Umkreis des Fingers, nächste zuerst
 const tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3();
 function bildschirm(v, kam) { tmp.copy(v).project(kam); return { x: (tmp.x + 1) / 2 * innerWidth, y: (1 - tmp.y) / 2 * innerHeight, z: tmp.z }; }
-function waehle(x, y) {
-  const uT = uni.uT.value, max = (schmal ? 34 : 26) ** 2, kp = kamE.position.clone().normalize();
+const umkreis = () => schmal ? 40 : 30; // Pixel; großzügig, ein Finger ist breiter als ein Strich
+function kandidaten(x, y) {
+  const uT = uni.uT.value, max = umkreis() ** 2, kp = kamE.position.clone().normalize();
   // sichtbar ist ein Punkt der Kugel, wenn cos(Winkel zur Blickachse) > 1/Kameraabstand (Horizont);
   // Schnuppen liegen etwas über der Oberfläche und sind dadurch knapp hinter dem Rand noch zu sehen — passt
   const horizont = 1 / kamE.position.length();
-  let best = null, bd = max;
+  const aus = [];
   for (let k = 0; k < M.length; k++) {
     const m = M[k], p = (uT - m.aT) / DUR;
     if (p < 0) break;
@@ -371,9 +381,68 @@ function waehle(x, y) {
     tmp2.copy(m.A).lerp(m.E, Math.min(1, p));
     if (tmp2.clone().normalize().dot(kp) < horizont) continue; // Rückseite
     const s = bildschirm(tmp2, kamE), d = (s.x - x) ** 2 + (s.y - y) ** 2;
-    if (d < bd) { bd = d; best = k; }
+    if (d < max) aus.push({ k, d, ort: tmp2.clone() });
   }
-  if (best !== null) oeffneBahn(best);
+  return aus.sort((a, b) => a.d - b.d);
+}
+let hinZiel = null, angehaltenVonMir = false;
+function hinweis(text, ms = 3800) {
+  const t = $('tipp'); t.textContent = text; t.classList.remove('weg');
+  clearTimeout(hinweis.uhr); hinweis.uhr = setTimeout(() => t.classList.add('weg'), ms);
+}
+function tippe(x, y) {
+  schliesseWahl();
+  const c = kandidaten(x, y);
+  if (!c.length) { hinweis('Hier glüht gerade keine Sternschnuppe. Tippe auf einen leuchtenden Strich.'); return; }
+  // eindeutig: nur eine im Umkreis, oder die zweite liegt mindestens 10 px weiter weg (d ist quadriert).
+  // Ein Verhältnis taugt nicht: Finger genau auf einer (0 px), die nächste 1 px daneben, wäre sonst „eindeutig“.
+  if (c.length === 1 || Math.sqrt(c[1].d) - Math.sqrt(c[0].d) >= 10) { oeffneBahn(c[0].k); return; }
+  if (zoomZiel < ZMAX * 0.9) {
+    // mehrere dicht beieinander: anhalten, dorthin drehen und näher heranholen — dann liegen sie auseinander
+    if (spielt) { setzeSpiel(false); angehaltenVonMir = true; }
+    const mitte = new THREE.Vector3(); for (const k of c.slice(0, 8)) mitte.add(k.ort);
+    hinZiel = mitte.normalize(); zoomZiel = Math.min(ZMAX, zoomZiel * 2.6); freiBis = performance.now() + 30000;
+    hinweis('Näher herangeholt. Tippe jetzt deine Sternschnuppe an.');
+    return;
+  }
+  zeigeWahl(c.slice(0, 5), x, y); // ganz nah und immer noch dicht: kleine Liste zum Aussuchen
+}
+function kurzInfo(k) {
+  const m = M[k], v = eintritt(m.roh[m.I.vg]);
+  return `${stromName(m.code)} · ${zeitDe(m.t, false)} Uhr` + (Number.isFinite(v) ? ` · ${zahlDe(v, 0)} km/s` : '');
+}
+const cssFarbe = f => `rgb(${f.map(x => Math.round(Math.min(1, x) * 255)).join(',')})`;
+function zeigeWahl(liste, x, y) {
+  const w = $('wahl');
+  const knoepfe = liste.map(({ k }) => {
+    const b = document.createElement('button'); b.type = 'button';
+    const p = document.createElement('i'); p.style.background = cssFarbe(M[k].farbe);
+    b.append(p, kurzInfo(k));
+    b.addEventListener('pointerenter', () => setzeHover(k)); b.addEventListener('focus', () => setzeHover(k));
+    b.addEventListener('click', () => oeffneBahn(k));
+    return b;
+  });
+  w.replaceChildren(Object.assign(document.createElement('p'), { textContent: 'Welche meinst du?' }), ...knoepfe);
+  w.classList.add('da');
+  const r = w.getBoundingClientRect();
+  w.style.left = Math.min(innerWidth - r.width - 8, Math.max(8, x - r.width / 2)) + 'px';
+  w.style.top = Math.min(innerHeight - r.height - 8, Math.max(8, y + 18)) + 'px';
+  knoepfe[0].focus({ preventScroll: true });
+}
+function schliesseWahl() { $('wahl').classList.remove('da'); setzeHover(-1); }
+addEventListener('pointerdown', e => { if (!$('wahl').contains(e.target)) $('wahl').classList.remove('da'); }, true);
+// Maus über der Kugel: die Schnuppe unter dem Zeiger leuchtet auf, daneben steht, was sie ist
+function setzeHover(k) {
+  uni.uHover.value = k; canvas.classList.toggle('zeigt', k >= 0);
+  const s = $('schwebe'); if (k < 0) { s.classList.remove('da'); return; }
+  s.textContent = kurzInfo(k); s.classList.add('da');
+}
+function schwebe(e) {
+  if (e.pointerType !== 'mouse' || ansicht !== 'erde' || wechselt || $('wahl').classList.contains('da')) return;
+  const jetzt = performance.now(); if (jetzt - (schwebe.t || 0) < 40) return; schwebe.t = jetzt;
+  const c = kandidaten(e.clientX, e.clientY), k = c.length ? c[0].k : -1;
+  if (k !== uni.uHover.value) setzeHover(k);
+  if (k >= 0) $('schwebe').style.transform = `translate(${Math.min(innerWidth - 260, e.clientX + 16)}px,${e.clientY + 14}px)`;
 }
 
 // ---------- Zeitleiste ----------
@@ -405,7 +474,7 @@ function setzeSpiel(an) {
   $('spiel').setAttribute('aria-label', an ? 'Anhalten' : 'Abspielen');
   $('spielBild').innerHTML = an ? '<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>' : '<path d="M7 4.5v15l13-7.5z"/>';
 }
-$('spiel').addEventListener('click', () => setzeSpiel(!spielt));
+$('spiel').addEventListener('click', () => { angehaltenVonMir = false; setzeSpiel(!spielt); });
 
 function zeigeZeit() {
   const uZ = Math.min(uT, LOOP); // nach dem Datenende steht die Uhr still (die letzten Schnuppen glühen noch aus)
@@ -453,11 +522,39 @@ const kometTex = (() => {
   const t = new THREE.CanvasTexture(c); return t;
 })();
 
+// ---------- Reise: echte Erde + Mond im Sonnensystem, in wahrer Größe (nur nahe dran zu sehen) ----------
+// Gleiche Texturen und Shader wie die große Erdkugel (keine zweite Kopie im Grafikspeicher); eigene Sonne/Kamera.
+const D2R = Math.PI / 180;
+const erdeS = new THREE.Group();
+const erdeKoerper = new THREE.Mesh(new THREE.SphereGeometry(1, 96, 64), new THREE.ShaderMaterial({
+  uniforms: { tag: erdeMat.uniforms.tag, nacht: erdeMat.uniforms.nacht, wolken: erdeMat.uniforms.wolken, zeit: erdeMat.uniforms.zeit,
+    sonne: { value: new THREE.Vector3(1, 0, 0) }, kam: { value: new THREE.Vector3() } },
+  vertexShader: erdeMat.vertexShader, fragmentShader: erdeMat.fragmentShader }));
+erdeKoerper.add(new THREE.Mesh(new THREE.SphereGeometry(1.085, 96, 64), new THREE.ShaderMaterial({
+  uniforms: { sonne: erdeKoerper.material.uniforms.sonne }, vertexShader: luftMat.vertexShader, fragmentShader: luftMat.fragmentShader,
+  side: THREE.BackSide, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false })));
+erdeS.add(erdeKoerper); erdeS.scale.setScalar(B.ERDE_R); erdeS.visible = false; sonnSzene.add(erdeS);
+const mondS = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 32), new THREE.ShaderMaterial({
+  uniforms: { sonne: { value: new THREE.Vector3(1, 0, 0) } },
+  vertexShader: `varying vec3 vN; void main(){ vN = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+  fragmentShader: `uniform vec3 sonne; varying vec3 vN;
+    void main(){ vec3 n = normalize(vN); float l = max(dot(n, sonne), 0.0);
+      float fleck = 0.5 + 0.5 * sin(n.x * 7.0 + sin(n.y * 5.0) * 2.0) * sin(n.z * 6.0 + n.x * 3.0);
+      vec3 c = mix(vec3(0.40, 0.39, 0.38), vec3(0.74, 0.73, 0.71), fleck);
+      gl_FragColor = vec4(c * (0.025 + 1.05 * pow(l, 0.8)), 1.0); }` }));
+mondS.scale.setScalar(B.MOND_R); mondS.visible = false; sonnSzene.add(mondS);
+const mondSp = new THREE.Sprite(new THREE.SpriteMaterial({ map: punktTex, color: 0xd8dbe2, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.8 }));
+mondSp.visible = false; sonnSzene.add(mondSp);
+// Glut des Staubkorns in der Lufthülle
+const glutSp = new THREE.Sprite(new THREE.SpriteMaterial({ map: punktTex, color: 0xffb36a, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+glutSp.visible = false; sonnSzene.add(glutSp);
+
 function bahnLinie(b, farbe, deckkraft, nuVon = -180, nuBis = 180, schritte = 512) {
   const pts = [];
   for (let k = 0; k <= schritte; k++) { const o = B.ortBeiNu(b, nuVon + (nuBis - nuVon) * k / schritte); if (o.every(Number.isFinite)) pts.push(new THREE.Vector3(...o)); }
   const g = new THREE.BufferGeometry().setFromPoints(pts);
-  return new THREE.Line(g, new THREE.LineBasicMaterial({ color: farbe, transparent: true, opacity: deckkraft, depthWrite: false, blending: THREE.AdditiveBlending }));
+  const l = new THREE.Line(g, new THREE.LineBasicMaterial({ color: farbe, transparent: true, opacity: deckkraft, depthWrite: false, blending: THREE.AdditiveBlending }));
+  l.userData.basis = deckkraft; return l;
 }
 function punkt(farbe, groesse) {
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: punktTex, color: farbe, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
@@ -466,7 +563,7 @@ function punkt(farbe, groesse) {
 
 let sb = null, sAzi = 0.6, sEle = 0.55, sAbstand = 0.08, sAbstandZiel = 3, sZiel = new THREE.Vector3(), sZielZiel = new THREE.Vector3(), sFrei = false, sStart = 0;
 const schilder = $('schilder');
-function schild(text, klasse) { const d = document.createElement('div'); d.className = 'schild ' + (klasse || ''); d.textContent = text; schilder.append(d); d._w = d.offsetWidth; return d; } // Breite jetzt messen (später evtl. ausgeblendet)
+function schild(text, klasse) { const d = document.createElement('div'); d.className = 'schild ' + (klasse || ''); d.textContent = text; schilder.append(d); d._w = d.offsetWidth; d.style.display = 'none'; return d; } // Breite jetzt messen (später evtl. ausgeblendet)
 
 function baueSonnensystem(m) {
   // alte Bahnen freigeben (sonst wächst der Grafikspeicher bei jedem Öffnen); gemeinsame Texturen bleiben
@@ -486,7 +583,8 @@ function baueSonnensystem(m) {
     sonnGruppe.add(bahnLinie(B.planetBahn(p, t), ist ? 0x6fa8ff : 0xb8c4e0, ist ? 0.55 : 0.2, -180, 180, 256));
     const o = new THREE.Vector3(...(ist ? erde : B.planetOrt(p, t)));
     const s = punkt(ist ? 0x7fb4ff : 0xe8ecf6, ist ? 0.022 : 0.014); s.position.copy(o); sonnGruppe.add(s);
-    objs.schilder.push({ el: schild(p.name, ist ? 'gross' : ''), pos: o, min: p.a });
+    if (ist) objs.erdeSp = s;
+    objs.schilder.push({ el: schild(p.name, ist ? 'gross' : ''), pos: s.position, min: p.a });
   }
   objs.schilder.push({ el: schild('Sonne', 'gross'), pos: new THREE.Vector3(0, 0, 0), min: 0, unten: true });
 
@@ -506,11 +604,13 @@ function baueSonnensystem(m) {
     sonnGruppe.add(linie);
   }
   const staub = punkt(0xffd8a0, 0.03); staub.position.set(...erde); sonnGruppe.add(staub);
-  const spurN = 90, spurPos = new Float32Array(spurN * 3), spurFarbe = new Float32Array(spurN * 3);
+  // Spur relativ zum Staubkorn speichern: Ortswerte um 1 AE haben in float32 nur ~9 km Auflösung — nahe der Erde zu grob
+  const spurN = 90, spurPos = new Float32Array(spurN * 3), spurFarbe = new Float32Array(spurN * 3), spurAbs = new Float64Array(spurN * 3);
   const spurG = new THREE.BufferGeometry(); spurG.setAttribute('position', new THREE.BufferAttribute(spurPos, 3)); spurG.setAttribute('color', new THREE.BufferAttribute(spurFarbe, 3));
   const spur = new THREE.Line(spurG, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
   spur.frustumCulled = false; sonnGruppe.add(spur);
   const staubSchild = schild('Staubkorn', 'staub');
+  objs.mondSchild = schild('Mond');
 
   // Mutterkörper
   const k = KOMET[m.code];
@@ -528,16 +628,156 @@ function baueSonnensystem(m) {
   const M0 = !offen && gueltig ? B.mAusNu(bahn.e, nuT) : 0;
   const R1 = Math.max(1.8, Math.min(Q * 1.15, 7));
   const R2 = Math.max(R1, Math.min(Math.max(Q, kometQ) * 1.1, 140));
-  sb = { m, bahn, offen, gueltig, nuT, M0, staub, spurPos, spurFarbe, spurG, spurN, spurFill: 0, staubSchild, objs, R1, R2, erde: new THREE.Vector3(...erde), Q,
-    T: offen ? 7 : 8 + 3 * Math.log10(Math.max(1, bahn.a)) };
+  sb = { m, bahn, offen, gueltig, nuT, M0, staub, spur, spurPos, spurAbs, spurFarbe, spurG, spurN, spurFill: 0, staubSchild, objs, R1, R2, erde: new THREE.Vector3(...erde), Q,
+    T: offen ? 7 : 8 + 3 * Math.log10(Math.max(1, bahn.a)), laufAb: performance.now() + 1600, Mstart: null, offenAmEnde: false, erdeGleit: null, offMixAb: 0 };
   sAbstand = 0.06; sAbstandZiel = R1 * 2.1; sZiel.copy(sb.erde); sZielZiel.set(0, 0, 0); sFrei = false; sStart = performance.now();
   sAzi = Math.atan2(-sb.erde.z, sb.erde.x) + 0.9; sEle = 0.62;
+
+  // Reise: das Staubkorn fliegt vom echten Glühort aus rückwärts durch die Zeit, bis zum sonnenfernsten Punkt
+  // (offene Bahn: bis 8 AE). Erde, Mond und Korn stehen dabei jeweils am Ort von „vor τ“.
+  sb.reise = null;
+  if (gueltig && !leise) {
+    const f = B.fahrplan(bahn, erde);
+    const Z = new THREE.Vector3(...B.geoZuHelio(g('latE'), g('lonE'), g('hE'), t));
+    // Die gemessene Bahn verfehlt den Erdmittelpunkt um einige 10.000 km (Messgenauigkeit). Nahe der Erde wird das
+    // Korn deshalb an den echten Glühort angeheftet; der Versatz klingt in einem halben Tag ab (dann ist es Millionen km weit).
+    const delta = Z.clone().sub(new THREE.Vector3(...f.ort(0)));
+    let ende = 'Woher es kam, weiß niemand.';
+    if (k) ende = `Seine Bahn liegt auf der von ${k.name}. Von dort stammt der Staub. Wann er sich löste, weiß niemand.`;
+    else if (!f.offen) ende = 'Der sonnenfernste Punkt seiner Bahn. Woher es kam, weiß niemand.';
+    sb.reise = { f, tauEnde: f.ende, sEnde: reiseS(f.ende * 86400), start: null, fertig: false, off: null, ende,
+      korn: tau => new THREE.Vector3(...f.ort(tau)).addScaledVector(delta, Math.exp(-tau / 0.5)) };
+  }
+  $('nochmal').hidden = !sb.reise;
+}
+
+// Reise-Uhr: s Sekunden Film → τ Sekunden zurück. Erst langsam (das Glühen), dann alle 1,15 s zehnmal so weit.
+const reiseZeit = s => s < 0.9 ? 0.33 * s : 0.297 + 0.5 * (10 ** ((s - 0.9) / 1.15) - 1);
+const reiseS = tauS => tauS <= 0.297 ? tauS / 0.33 : 0.9 + 1.15 * Math.log10((tauS - 0.297) / 0.5 + 1);
+const HALTEN = 1.2; // so lange bleibt das Ende stehen, bevor die Übersicht kommt
+const glatt = (a, b, x) => { const u = Math.min(1, Math.max(0, (x - a) / (b - a))); return u * u * (3 - 2 * u); };
+const Y_ACHSE = new THREE.Vector3(0, 1, 0);
+const V3 = a => new THREE.Vector3(...a);
+const perPx = d => d * Math.tan(kamS.fov * Math.PI / 360) * 2 / innerHeight;
+function dauerText(sek) {
+  if (sek < 1.5) return 'eine Sekunde';
+  if (sek < 90) return `${zahlDe(Math.round(sek))} Sekunden`;
+  if (sek < 5400) return `${zahlDe(Math.round(sek / 60))} Minuten`;
+  if (sek < 172800) return `${zahlDe(Math.round(sek / 3600))} Stunden`;
+  const tg = sek / 86400; if (tg < 730) return `${zahlDe(Math.round(tg))} Tage`;
+  const j = tg / 365.25; return `${zahlDe(j, j < 10 ? 1 : 0)} Jahre`;
+}
+const reiseLaeuft = () => !!(sb && sb.reise && sb.reise.start !== null && !sb.reise.fertig);
+function setzeText(id, text) { const el = $(id); if (el.textContent !== text) el.textContent = text; }
+
+function starteReise() {
+  const r = sb.reise; r.start = performance.now(); r.fertig = false; r.off = null;
+  sb.spurFill = 0; sb.offMixAb = 0; sb.erdeGleit = null; sb.Mstart = null; sb.offenAmEnde = false;
+  $('karte').classList.remove('da'); $('karte').inert = true;
+  setzeText('r1', ''); setzeText('r2', ''); $('reise').classList.add('da'); $('ueber').style.visibility = '';
+}
+function ueberspringen() {
+  if (!reiseLaeuft()) return;
+  sogBlitz(); sb.reise.start = performance.now() - (sb.reise.sEnde + HALTEN) * 1000 - 50;
+}
+$('ueber').addEventListener('click', ueberspringen);
+$('nochmal').addEventListener('click', () => { if (sb && sb.reise && !reiseLaeuft()) { sogBlitz(); starteReise(); } });
+function sogBlitz() {
+  const s = $('sog'); s.style.setProperty('--x', '50%'); s.style.setProperty('--y', '50%');
+  s.style.transition = 'none'; s.style.opacity = '1';
+  requestAnimationFrame(() => requestAnimationFrame(() => { s.style.transition = 'opacity 1s ease-out'; s.style.opacity = '0'; }));
+}
+
+// Ein Bild der Reise: Korn, Erde, Mond am Ort von „vor τ“, Kamera fliegt mit. Gibt Ort des Korns + Blickziel zurück.
+function reiseSchritt(dt, jetzt) {
+  const r = sb.reise, m = sb.m, s = (jetzt - r.start) / 1000;
+  const tauS = Math.min(reiseZeit(s), r.tauEnde * 86400), tau = tauS / 86400;
+  const G = r.korn(tau), tE = m.t - tauS * 1000;
+  const Ep = V3(B.erdeOrt(tE));
+  // Flugrichtung (rückwärts): nahe der Erde relativ zu ihr, weiter draußen relativ zur Sonne
+  const dtau = Math.max(2 / 86400, tau * 0.02);
+  const G2 = r.korn(tau + dtau), Ep2 = V3(B.erdeOrt(tE - dtau * 86400000));
+  const dirRel = G2.clone().sub(Ep2).sub(G).add(Ep).normalize();
+  const dirHel = G2.clone().sub(G).normalize();
+  const dE = G.distanceTo(Ep), altKm = (dE - B.ERDE_R) * B.AE_KM;
+  const bwd = dirRel.clone().lerp(dirHel, glatt(0.003, 0.05, dE)).normalize();
+  const upR = G.clone().sub(Ep).normalize();
+  const wB = glatt(0.006, 0.1, dE);                       // 0 = nahe der Erde (zurückschauen), 1 = draußen (nach vorn)
+  const up = upR.clone().lerp(Y_ACHSE, wB).normalize();
+  const seite = new THREE.Vector3().crossVectors(bwd, up).normalize();
+  const c = Math.min(0.5, (1300 + 0.9 * altKm) / B.AE_KM); // Kameraabstand zum Korn (näher wird die Erdtextur grob)
+  const dirA = bwd.clone().multiplyScalar(0.5).addScaledVector(upR, 0.3).addScaledVector(seite, 0.8).normalize();
+  const dirB = bwd.clone().multiplyScalar(-0.7).addScaledVector(up, 0.6).addScaledVector(seite, 0.3).normalize();
+  const ziel = dirA.lerp(dirB, wB).normalize();
+  if (!r.off) r.off = ziel.clone(); else r.off.lerp(ziel, 1 - Math.exp(-dt * 2.5)).normalize();
+  kamS.position.copy(G).addScaledVector(r.off, c);
+  const L = G.clone().lerp(Ep, 0.5 * glatt(2500, 40000, altKm)).lerp(G.clone().addScaledVector(bwd, c * 0.15).addScaledVector(up, -c * 0.18), wB); // draußen: Korn in der oberen Bildhälfte (unten steht der Untertitel)
+  kamS.up.copy(up); kamS.lookAt(L);
+  kamS.near = Math.max(1e-10, c * 0.02); kamS.far = 1e4; sAbstand = c;
+
+  // Erde in wahrer Lage: Ort, Drehung (Sternzeit, Schiefe, Präzession), Sonnenstand
+  const ed = B.erdDrehung(tE), sp = B.sonnenpunkt(tE);
+  erdeS.visible = true; erdeS.position.copy(Ep); erdeS.rotation.set(0, -B.praezession(tE) * D2R, 0);
+  erdeKoerper.rotation.set(-ed.eps * D2R, ed.stern * D2R, 0);
+  erdeKoerper.material.uniforms.sonne.value.set(...B.vektor(sp.lat, sp.lon));
+  erdeS.updateMatrixWorld(true);
+  erdeKoerper.material.uniforms.kam.value.copy(erdeKoerper.worldToLocal(kamS.position.clone()));
+  const mo = Ep.clone().add(V3(B.mondGeo(tE)));
+  mondS.visible = true; mondS.position.copy(mo); mondS.material.uniforms.sonne.value.copy(mo).negate().normalize();
+  mondSp.visible = true; mondSp.position.copy(mo); mondSp.scale.setScalar(perPx(kamS.position.distanceTo(mo)) * 9);
+  const dKE = kamS.position.distanceTo(Ep);
+  sb.objs.erdeSp.position.copy(Ep); sb.objs.erdeSp.material.opacity = glatt(0.004, 0.03, dKE); // Lichtpunkt erst, wenn die Kugel winzig ist
+
+  // Glühen, solange das Korn in der Lufthülle ist (rückwärts: es erlischt beim Aufsteigen)
+  const hB = m.roh[m.I.hB], glut = 1 - glatt(hB, hB + 35, altKm);
+  glutSp.visible = glut > 0.01;
+  if (glutSp.visible) {
+    glutSp.position.copy(G); glutSp.material.opacity = glut;
+    glutSp.scale.setScalar(perPx(kamS.position.distanceTo(G)) * (90 + 25 * Math.sin(jetzt / 37)) * (0.4 + 0.6 * glut));
+  }
+  // Bahnen und ferne Lichter erst einblenden, wenn das Korn draußen ist — nahe der Erde ist es still und dunkel
+  const fern = glatt(0.02, 0.25, dE);
+  for (const o of sonnGruppe.children) {
+    if (o.isLine && o !== sb.spur) o.material.opacity = o.userData.basis * fern;
+    else if (o.isSprite && o !== sb.staub && o !== sb.objs.erdeSp) o.material.opacity = fern;
+  }
+
+  // Untertitel
+  if (s < r.sEnde) {
+    if (altKm < hB + 12) { setzeText('r1', `Es glüht, ${zahlDe(Math.max(0, altKm))} km über der Erde`); setzeText('r2', `${zahlDe(eintritt(m.roh[m.I.vg]), 1)} km/s`); }
+    else { setzeText('r1', 'Rückwärts auf seiner Bahn'); setzeText('r2', `${dauerText(tauS)} zurück`); }
+  } else { setzeText('r1', r.ende); setzeText('r2', `${dauerText(tauS)} zurück`); }
+
+  if (s > r.sEnde + HALTEN) uebergabe(L);
+  return { p: G, L, Ep, mo, dKE, altKm };
+}
+
+// Ende der Reise: Kamera geht nahtlos in die Übersicht über (gleiche Lage, dann gleitet sie hinaus)
+function uebergabe(L) {
+  const r = sb.reise; r.fertig = true; $('ueber').style.visibility = 'hidden';
+  sZiel.copy(L); sZielZiel.set(0, 0, 0);
+  const off = kamS.position.clone().sub(L); sAbstand = off.length();
+  sAzi = Math.atan2(-off.z, off.x); sEle = Math.asin(Math.max(-1, Math.min(1, off.y / sAbstand)));
+  sFrei = false; sStart = performance.now() - 8000;
+  sb.laufAb = performance.now(); sb.offenAmEnde = r.f.offen; sb.Mstart = r.f.offen ? null : r.f.m0 - r.f.n * r.tauEnde;
+  kamS.up.set(0, 1, 0);
+  erdeS.visible = mondS.visible = mondSp.visible = glutSp.visible = false;
+  for (const o of sonnGruppe.children) { if (o.isLine && o !== sb.spur) o.material.opacity = o.userData.basis; else if (o.isSprite) o.material.opacity = 1; }
+  // die Erde läuft auf ihrer Bahn zum Treffpunkt vor (höchstens ein Umlauf)
+  sb.erdeGleit = { ab: performance.now(), tau: r.tauEnde % 365.25 };
+  sb.offMixAb = performance.now();
+  setTimeout(() => { if (sb && sb.reise === r && r.fertig) zeigeKarte(); }, 3200);
+}
+function zeigeKarte() {
+  $('reise').classList.remove('da');
+  $('karte').classList.add('da'); $('karte').inert = false;
+  $('zurueck').focus({ preventScroll: true });
 }
 
 function staubOrt(s) {
   const { bahn } = s;
   if (!s.gueltig) return s.erde;
-  if (!s.offen) return new THREE.Vector3(...B.ortBeiNu(bahn, B.nuAusM(bahn.e, s.M0 - 360 * s.lauf / s.T)));
+  if (!s.offen) return new THREE.Vector3(...B.ortBeiNu(bahn, B.nuAusM(bahn.e, (s.Mstart ?? s.M0) - 360 * s.lauf / s.T)));
   // offen: rückwärts entlang der Bahn bis 8 AE, dann stehen bleiben — gleichmäßig in der (hyperbolischen) mittleren
   // Anomalie, also mit Keplers Tempo-Verhältnis: nahe der Sonne schnell, draußen langsam
   const nuMax = Math.acos(Math.max(-1, Math.min(1, (bahn.q * (1 + bahn.e) / 8 - 1) / bahn.e))) / Math.PI * 180;
@@ -546,27 +786,46 @@ function staubOrt(s) {
   return new THREE.Vector3(...B.ortBeiNu(bahn, Math.max(-nuMax, nu)));
 }
 
+let sOff = { x: 0, y: 0 }, eOff = { x: 0, y: 0 }; // Bildversatz der Kameras (Platz für Text links), aus groesse()
 function sonnBild(dt) {
   if (!sb) return;
-  const verg = (performance.now() - sStart) / 1000;
-  sb.lauf = Math.max(0, verg - 1.6) * (leise ? 0 : 1);
-  // Kamera: erst an der Erde, dann hinaus; nach ~7 s ggf. weiter, damit die Kometenbahn ganz ins Bild passt
-  if (!sFrei) { sAbstandZiel = (verg > 7 ? sb.R2 : sb.R1) * 2.1 * Math.max(1, 0.75 / kamS.aspect); sAzi += dt * 0.025; }
-  const fz = 1 - Math.exp(-dt * (verg < 3 ? 1.1 : 0.7));
-  sAbstand += (sAbstandZiel - sAbstand) * fz;
-  sZiel.lerp(sZielZiel, 1 - Math.exp(-dt * 0.9));
-  kamS.position.set(Math.cos(sAzi) * Math.cos(sEle), Math.sin(sEle), -Math.sin(sAzi) * Math.cos(sEle)).multiplyScalar(sAbstand).add(sZiel);
-  kamS.lookAt(sZiel);
-  kamS.near = Math.max(0.0005, sAbstand * 0.01); kamS.far = Math.max(50, sAbstand * 40); kamS.updateProjectionMatrix();
+  const jetzt = performance.now(), verg = (jetzt - sStart) / 1000;
+  erdeMat.uniforms.zeit.value = zeitE;
+  const reist = reiseLaeuft();
+  let p, rs = null;
+  if (reist) { rs = reiseSchritt(dt, jetzt); p = rs.p; }
+  else {
+    sb.lauf = sb.offenAmEnde ? sb.T : Math.max(0, (jetzt - sb.laufAb) / 1000) * (leise ? 0 : 1);
+    // Kamera: erst an der Erde, dann hinaus; nach ~7 s ggf. weiter, damit die Kometenbahn ganz ins Bild passt
+    if (!sFrei) { sAbstandZiel = (verg > 7 ? sb.R2 : sb.R1) * 2.1 * Math.max(1, 0.75 / kamS.aspect); sAzi += dt * 0.025; }
+    const fz = 1 - Math.exp(-dt * (verg < 3 ? 1.1 : 0.7));
+    sAbstand += (sAbstandZiel - sAbstand) * fz;
+    sZiel.lerp(sZielZiel, 1 - Math.exp(-dt * 0.9));
+    kamS.position.set(Math.cos(sAzi) * Math.cos(sEle), Math.sin(sEle), -Math.sin(sAzi) * Math.cos(sEle)).multiplyScalar(sAbstand).add(sZiel);
+    kamS.lookAt(sZiel);
+    kamS.near = Math.max(0.0005, sAbstand * 0.01); kamS.far = Math.max(1e4, sAbstand * 40);
+    p = staubOrt(sb);
+    if (sb.erdeGleit) { // nach der Reise: Erde läuft auf ihrer Bahn zum Treffpunkt vor
+      const k = glatt(0, 1, (jetzt - sb.erdeGleit.ab) / 3500);
+      sb.objs.erdeSp.position.set(...B.erdeOrt(sb.m.t - sb.erdeGleit.tau * 86400000 * (1 - k)));
+      if (k >= 1) sb.erdeGleit = null;
+    }
+  }
+  // Bildversatz: während der Reise mittig, danach gleitet er zurück (Platz für die Karte)
+  const mix = reist ? 0 : sb.offMixAb ? glatt(0, 1, (jetzt - sb.offMixAb) / 2200) : 1;
+  kamS.setViewOffset(innerWidth, innerHeight, sOff.x * mix, sOff.y * mix, innerWidth, innerHeight);
+  kamS.updateProjectionMatrix();
   // Größen in Bildschirm-Anteilen halten
-  const perPx = d => d * Math.tan(kamS.fov * Math.PI / 360) * 2 / innerHeight;
   sonnGruppe.traverse(o => { if (o.isSprite && o.userData.gr) o.scale.setScalar(Math.max(o.userData.gr * Math.min(sAbstand, 3) * 0.6, perPx(o.position.distanceTo(kamS.position)) * (o.userData.gr > 0.02 ? 16 : 11))); });
-  sonneSp.scale.setScalar(Math.max(0.25, perPx(sAbstand) * 120));
-  // Staubkorn + Spur
-  const p = staubOrt(sb); sb.staub.position.copy(p);
+  sonneSp.scale.setScalar(reist ? perPx(kamS.position.length()) * 110 : Math.max(0.25, perPx(sAbstand) * 120));
+  // Staubkorn + Spur (relativ zum Korn gespeichert, siehe baueSonnensystem)
+  sb.staub.position.copy(p);
   sb.staub.material.opacity = 0.6 + 0.4 * Math.sin(verg * 5);
-  const sp = sb.spurPos; sp.copyWithin(3, 0, (sb.spurN - 1) * 3); sp[0] = p.x; sp[1] = p.y; sp[2] = p.z;
-  if (sb.spurFill < sb.spurN) { for (let k = sb.spurFill; k < sb.spurN; k++) { sp[k * 3] = p.x; sp[k * 3 + 1] = p.y; sp[k * 3 + 2] = p.z; } sb.spurFill = sb.spurN; }
+  const sa = sb.spurAbs, sp = sb.spurPos;
+  sa.copyWithin(3, 0, (sb.spurN - 1) * 3); sa[0] = p.x; sa[1] = p.y; sa[2] = p.z;
+  if (sb.spurFill < sb.spurN) { for (let k = sb.spurFill; k < sb.spurN; k++) { sa[k * 3] = p.x; sa[k * 3 + 1] = p.y; sa[k * 3 + 2] = p.z; } sb.spurFill = sb.spurN; }
+  for (let k = 0; k < sb.spurN * 3; k += 3) { sp[k] = sa[k] - p.x; sp[k + 1] = sa[k + 1] - p.y; sp[k + 2] = sa[k + 2] - p.z; }
+  sb.spur.position.copy(p);
   for (let k = 0; k < sb.spurN; k++) { const a = (1 - k / sb.spurN) ** 1.6; sb.spurFarbe.set([1.0 * a, 0.82 * a, 0.55 * a], k * 3); }
   sb.spurG.attributes.position.needsUpdate = true; sb.spurG.attributes.color.needsUpdate = true;
   // Komet: Schweif zeigt von der Sonne weg
@@ -596,6 +855,17 @@ function sonnBild(dt) {
     }
     el.style.display = an ? '' : 'none';
   };
+  if (reist) {
+    // Reise: nur Korn, Erde, Mond beschriften (Planeten erst in der Übersicht)
+    setze(sb.staubSchild, p, -16, rs.altKm > 3000);
+    for (const o of sb.objs.schilder) {
+      const istErde = o.el.textContent === 'Erde';
+      setze(o.el, istErde ? rs.Ep : o.pos, 22, istErde && rs.dKE > 0.0015 && rs.dKE < 0.4);
+    }
+    setze(sb.objs.mondSchild, rs.mo, 14, rs.dKE < 0.03 && rs.altKm > 20000);
+    return;
+  }
+  sb.objs.mondSchild.style.display = 'none';
   setze(sb.staubSchild, p, -16, verg > 1.2);
   const rang = o => o.el.classList.contains('komet') ? 0 : o.el.textContent === 'Erde' ? 1 : o.unten ? 2 : 3;
   for (const o of [...sb.objs.schilder].sort((a, b) => rang(a) - rang(b)))
@@ -605,28 +875,63 @@ function sonnBild(dt) {
 // ---------- Bahnkarte ----------
 let wahlK = -1, wechselt = false, spielteVorher = true;
 // Während der 450-ms-Blende wird kein zweiter Wechsel angenommen (Doppelklick, Escape mitten im Übergang)
+let sturz = null, vorSturz = null;
 function oeffneBahn(k) {
   if (wechselt || ansicht !== 'erde') return;
-  wechselt = true; spielteVorher = spielt;
+  wechselt = true; spielteVorher = angehaltenVonMir || spielt; angehaltenVonMir = false; hinZiel = null;
+  schliesseWahl();
   const m = M[k]; wahlK = k; uni.uWahl.value = k;
   setzeSpiel(false); $('tipp').classList.add('weg');
-  $('blende').classList.add('an');
-  setTimeout(() => {
-    baueSonnensystem(m); fuelleKarte(m);
-    ansicht = 'sonne'; document.body.dataset.ansicht = 'sonne';
-    for (const id of ['kopf', 'fuss', 'tipp']) $(id).style.visibility = 'hidden';
-    document.querySelector('.leiste').style.visibility = 'hidden';
-    $('blende').classList.remove('an'); $('karte').classList.add('da'); $('karte').inert = false;
-    $('zurueck').focus({ preventScroll: true });
-    wechselt = false;
-  }, leise ? 0 : 450);
+  baueSonnensystem(m); fuelleKarte(m);
+  vorSturz = { blick: blick.clone(), zoom, zoomZiel, uT };
+  for (const id of ['kopf', 'fuss', 'tipp']) $(id).style.visibility = 'hidden';
+  document.querySelector('.leiste').style.visibility = 'hidden';
+  if (!sb.reise) { // ohne Bewegung (reduzierte Bewegung) oder ohne gültige Bahn: Blende wie bisher
+    $('blende').classList.add('an');
+    setTimeout(zeigeSonne, leise ? 0 : 450);
+    return;
+  }
+  // Sturz: die Kamera fällt in die Schnuppe hinein, während sie glüht
+  uT = Math.max(0, m.aT - DUR * 0.1);
+  sturz = { m, ab: performance.now(), blick0: blick.clone(), dist0: kamE.position.length(), uT0: uT };
+  const s = $('sog'); s.style.transition = 'none'; s.style.opacity = '0';
+}
+function sturzSchritt(jetzt) {
+  const k = Math.min(1, (jetzt - sturz.ab) / 1700), e = k * k * (3 - 2 * k), m = sturz.m;
+  uT = sturz.uT0 + k * DUR * 1.05;                       // der Strich brennt, während wir hineinfallen
+  const P = m.A.clone().lerp(m.E, Math.min(1, Math.max(0, (uT - m.aT) / DUR)));
+  blick.copy(sturz.blick0).lerp(P.clone().normalize(), glatt(0, 0.75, k)).normalize();
+  const nah = P.length() + 0.045;
+  kamE.position.copy(blick).multiplyScalar(nah + (sturz.dist0 - nah) * (1 - k ** 2.4));
+  kamE.lookAt(new THREE.Vector3().lerp(P, glatt(0.15, 1, k)));
+  kamE.setViewOffset(innerWidth, innerHeight, eOff.x * (1 - e), eOff.y * (1 - e), innerWidth, innerHeight);
+  kamE.near = 0.004; kamE.updateProjectionMatrix();
+  const s = bildschirm(P, kamE), sog = $('sog');
+  sog.style.setProperty('--x', s.x.toFixed(0) + 'px'); sog.style.setProperty('--y', s.y.toFixed(0) + 'px');
+  sog.style.opacity = (k ** 3.2).toFixed(3);
+  const z = 9 * k ** 4; // es rüttelt kurz vor dem Eintauchen
+  canvas.style.transform = z > 0.3 ? `translate(${((Math.random() - 0.5) * z).toFixed(1)}px,${((Math.random() - 0.5) * z).toFixed(1)}px)` : '';
+  if (k >= 1) {
+    sturz = null; canvas.style.transform = ''; sog.style.opacity = '1';
+    zeigeSonne();
+    requestAnimationFrame(() => requestAnimationFrame(() => { sog.style.transition = 'opacity 1.1s ease-out'; sog.style.opacity = '0'; }));
+  }
+}
+function zeigeSonne() {
+  ansicht = 'sonne'; document.body.dataset.ansicht = 'sonne';
+  $('blende').classList.remove('an');
+  if (sb.reise) starteReise(); else zeigeKarte();
+  wechselt = false;
 }
 function zurErde() {
   if (wechselt || ansicht !== 'sonne') return;
   wechselt = true;
-  $('karte').classList.remove('da'); $('karte').inert = true; $('blende').classList.add('an');
+  $('karte').classList.remove('da'); $('karte').inert = true; $('reise').classList.remove('da'); $('blende').classList.add('an');
   setTimeout(() => {
     ansicht = 'erde'; document.body.dataset.ansicht = 'erde'; schilder.replaceChildren(); sb = null;
+    erdeS.visible = mondS.visible = mondSp.visible = glutSp.visible = false; kamS.up.set(0, 1, 0);
+    if (vorSturz) { blick.copy(vorSturz.blick); zoom = vorSturz.zoom; zoomZiel = vorSturz.zoomZiel; uT = vorSturz.uT; vorSturz = null; }
+    groesse(); // Bildversatz + Nahgrenze der Erdkamera wie vorher
     for (const id of ['kopf', 'fuss']) $(id).style.visibility = '';
     document.querySelector('.leiste').style.visibility = '';
     uni.uWahl.value = -1; wahlK = -1;
@@ -636,6 +941,7 @@ function zurErde() {
 }
 $('zurueck').addEventListener('click', zurErde);
 addEventListener('keydown', e => {
+  if (e.key === 'Escape' && $('wahl').classList.contains('da')) { schliesseWahl(); return; }
   if (e.key === 'Escape' && ansicht === 'sonne') zurErde();
   if (e.key === ' ' && ansicht === 'erde' && (e.target === document.body || e.target === zeitEl)) { e.preventDefault(); setzeSpiel(!spielt); }
 });
@@ -684,7 +990,8 @@ function fuelleKarte(m) {
     m.code ? 'Für diesen Strom ist kein Mutterkörper sicher bekannt.' : 'Keinem bekannten Strom zugeordnet: ein Einzelgänger aus dem Staub, der überall zwischen den Planeten treibt.';
   $('kKlein').textContent = ['Bahn gemessen vom Global Meteor Network', 'Planeten aus Bahnelementen nach Standish (JPL)',
     ...(k ? [`${k.art === 'Komet' ? 'Kometenbahn' : 'Bahn des Mutterkörpers'}: JPL Small-Body Database`] : [])].join(' · ') +
-    '. Bahnen und Abstände maßstäblich, die Punkte viel zu groß. Der Lichtpunkt läuft mit Keplers Tempo: nahe der Sonne schnell, draußen langsam.';
+    '. Bahnen und Abstände maßstäblich, die Punkte viel zu groß. Der Lichtpunkt läuft mit Keplers Tempo: nahe der Sonne schnell, draußen langsam.' +
+    (sb && sb.reise ? ' Die Reise zurück folgt der ungestörten Bahn um die Sonne (ohne die Anziehung von Erde und Planeten); Erde und Mond stehen jeweils an ihrem Ort von damals, in wahrer Größe.' : '');
 }
 
 // ---------- Hauptschleife ----------
@@ -709,16 +1016,22 @@ function folgen() {
 function bild(jetztMs) {
   const dt = Math.min(0.1, (jetztMs - letzte) / 1000); letzte = jetztMs; zeitE += dt;
   if (ansicht === 'erde') {
-    if (spielt && !scrubbt) { uT += dt; if (uT > LOOP + 3) uT = 0; }
+    if (spielt && !scrubbt && !sturz) { uT += dt; if (uT > LOOP + 3) uT = 0; }
+    if (sturz) sturzSchritt(jetztMs);
     uni.uT.value = uT; uni.uZoom.value = zoom;
     const tD = t0 + Math.min(LOOP, uT) / LOOP * (t1 - t0);
     const sp = B.sonnenpunkt(tD); sonne.set(...B.vektor(sp.lat, sp.lon));
-    if ((folge += dt) > 0.4) { folge = 0; if (jetztMs > freiBis) folgen(); }
-    if (jetztMs > freiBis && !leise) blick.lerp(folgeZiel, 1 - Math.exp(-dt * 0.12)).normalize();
-    zoom += (zoomZiel - zoom) * (1 - Math.exp(-dt * 6));
-    kamE.position.copy(blick).multiplyScalar(1 + (ABSTAND - 1) / zoom);
-    kamE.lookAt(0, 0, 0);
-    kamE.near = Math.max(0.01, (1 + (ABSTAND - 1) / zoom - 1) * 0.3); kamE.updateProjectionMatrix();
+    if (!sturz && ansicht === 'erde') {
+      if ((folge += dt) > 0.4) { folge = 0; if (jetztMs > freiBis) folgen(); }
+      if (hinZiel) { // nach einem Tipp in ein Gedränge: dorthin drehen
+        blick.lerp(hinZiel, 1 - Math.exp(-dt * 4)).normalize();
+        if (blick.dot(hinZiel) > 0.99995) hinZiel = null;
+      } else if (jetztMs > freiBis && !leise) blick.lerp(folgeZiel, 1 - Math.exp(-dt * 0.12)).normalize();
+      zoom += (zoomZiel - zoom) * (1 - Math.exp(-dt * 6));
+      kamE.position.copy(blick).multiplyScalar(1 + (ABSTAND - 1) / zoom);
+      kamE.lookAt(0, 0, 0);
+      kamE.near = Math.max(0.01, (1 + (ABSTAND - 1) / zoom - 1) * 0.3); kamE.updateProjectionMatrix();
+    }
     erdeMat.uniforms.kam.value.copy(kamE.position); erdeMat.uniforms.zeit.value = zeitE;
     sterneE.material.uniforms.zeit.value = zeitE;
     zeigeZeit();
@@ -748,7 +1061,8 @@ function bild(jetztMs) {
     $('laden').classList.add('weg');
     setTimeout(() => $('tipp').classList.add('weg'), 25000);
     requestAnimationFrame(bild);
-    window.__stern = { M, uni, renderer, erdSzene, oeffneBahn, zurErde, setzeUT: v => { uT = v; }, setzeSpiel, waehleStrom, zoom: z => { zoomZiel = zoom = z; }, blick: (la, lo) => { blick.set(...B.vektor(la, lo)); freiBis = performance.now() + 1e9; } };
+    window.__stern = { M, uni, renderer, erdSzene, oeffneBahn, zurErde, setzeUT: v => { uT = v; }, setzeSpiel, waehleStrom, zoom: z => { zoomZiel = zoom = z; }, blick: (la, lo) => { blick.set(...B.vektor(la, lo)); freiBis = performance.now() + 1e9; },
+      tippe, kandidaten, ueberspringen, reise: () => sb && sb.reise, bildschirmVon: k => { const m = M[k], p = Math.min(1, (uT - m.aT) / DUR); return bildschirm(m.A.clone().lerp(m.E, p), kamE); } };
   } catch (err) {
     $('laden').innerHTML = '';
     $('laden').append(Object.assign(document.createElement('span'), { className: 'fehler', textContent: 'Die Sternschnuppen konnten gerade nicht geladen werden. Bitte später noch einmal versuchen.' }));

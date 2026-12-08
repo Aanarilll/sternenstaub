@@ -27,8 +27,9 @@ export function vektor(lat, lon, r = 1) {
 // sonnenpunkt().L gilt für das Äquinoktium DES DATUMS; zurück auf J2000 muss die Präzession (1,397° je Jahrhundert,
 // 2026 ≈ 0,38° ≈ 9 Stunden Erdlauf) abgezogen werden. Gemessen 08.12.: ohne diese Korrektur lag der Bahnknoten der
 // 2.494 Staubbahnen im Median 0,369° neben der Erde — genau dieser Betrag.
+export const praezession = t => 1.396971 * tage(t) / 36525; // Grad seit J2000
 export function erdeOrt(t) {
-  const s = sonnenpunkt(t), l = (s.L + 180 - 1.396971 * tage(t) / 36525) * RAD;
+  const s = sonnenpunkt(t), l = (s.L + 180 - praezession(t)) * RAD;
   return [s.r * Math.cos(l), 0, -s.r * Math.sin(l)];
 }
 
@@ -127,3 +128,52 @@ export function koerperOrt(k, t) {
 }
 
 export const umlaufJahre = a => a > 0 ? a ** 1.5 : null;
+
+// ---------- Reise: Staubkorn rückwärts durch die Zeit (alles in einer Welt: Erde, Mond, Bahn) ----------
+export const AE_KM = 149597870.7, ERDE_R = 6371 / AE_KM, MOND_R = 1737.4 / AE_KM;
+const GAUSS = 0.01720209895; // Gaußsche Gravitationskonstante (AE^1,5 / Tag)
+
+// Drehung der Erde zur Zeit t: Sternzeit (Grad) und Schiefe der Ekliptik (Grad). Erdkugel in three-Achsen
+// (y = Nord, Länge 0 = +x) wird mit rotation.set(-ε, Sternzeit, 0) (Reihenfolge XYZ) in ekliptikale three-Achsen gedreht.
+export function erdDrehung(t) {
+  const d = tage(t);
+  return { stern: ((280.46061837 + 360.98564736629 * d) % 360 + 360) % 360, eps: 23.439 - 0.00000036 * d };
+}
+// Ort auf der Erde (Breite, Länge, Höhe km) → heliozentrisch-ekliptikal (three-Achsen, AE)
+export function geoZuHelio(lat, lon, hKm, t) {
+  const { stern, eps } = erdDrehung(t);
+  const r = (6371 + hKm) / AE_KM;
+  const [x, y, z] = vektor(lat, lon + stern, r);           // äquatorial, three-Achsen (y = Himmelsnord)
+  const e = eps * RAD;                                       // Drehung um X um −ε
+  const Y = y * Math.cos(e) + z * Math.sin(e), Z = -y * Math.sin(e) + z * Math.cos(e);
+  // Äquinoktium des Datums → J2000 (wie erdeOrt): um die Ekliptik-Achse um −Präzession drehen
+  const p = -praezession(t) * RAD, X2 = x * Math.cos(p) + Z * Math.sin(p), Z2 = -x * Math.sin(p) + Z * Math.cos(p);
+  const E = erdeOrt(t);
+  return [E[0] + X2, E[1] + Y, E[2] + Z2];
+}
+// Mond geozentrisch (three-Achsen, AE). Kurzformel Astronomical Almanac (~0,3°, ~500 km) — reicht fürs Bild.
+export function mondGeo(t) {
+  const d = tage(t);
+  const L = 218.316 + 13.176396 * d, Mm = (134.963 + 13.064993 * d) * RAD, F = (93.272 + 13.229350 * d) * RAD;
+  const lam = (L + 6.289 * Math.sin(Mm)) * RAD, bet = 5.128 * Math.sin(F) * RAD;
+  const r = (385001 - 20905 * Math.cos(Mm)) / AE_KM;
+  const x = r * Math.cos(bet) * Math.cos(lam), y = r * Math.cos(bet) * Math.sin(lam), z = r * Math.sin(bet);
+  return [x, z, -y];
+}
+
+// Bahn als Zeitfahrplan: Ort des Staubkorns τ Tage VOR dem Treffen. Ellipse: mittlere Anomalie in Grad,
+// offen: hyperbolisch/parabolisch in Bogenmaß — jeweils mit der echten mittleren Bewegung (Kepler).
+export function fahrplan(b, erde) {
+  const nuT = treffNu(b, erde), offen = !(b.e < 1);
+  if (!offen) {
+    const a = b.q / (1 - b.e), n = 0.9856076686 / a ** 1.5;
+    const m0 = ((mAusNu(b.e, nuT) % 360) + 540) % 360 - 180;
+    return { offen, nuT, n, m0, ende: (m0 + 180) / n, // rückwärts bis zum sonnenfernsten Punkt
+      ort: tau => ortBeiNu(b, nuAusM(b.e, m0 - n * tau)) };
+  }
+  const n = Math.abs(b.e - 1) < 1e-6 ? GAUSS / Math.sqrt(2 * b.q ** 3) : GAUSS / Math.sqrt((b.q / (b.e - 1)) ** 3);
+  const nuMax = Math.acos(Math.max(-1, Math.min(1, (b.q * (1 + b.e) / 8 - 1) / b.e))) / RAD; // bis 8 AE
+  const m0 = mOffenAusNu(b.e, nuT), m1 = mOffenAusNu(b.e, -nuMax);
+  return { offen, nuT, n, m0, ende: Math.max(0, (m0 - m1) / n),
+    ort: tau => ortBeiNu(b, Math.max(-nuMax, nuOffenAusM(b.e, m0 - n * tau))) };
+}
